@@ -2,9 +2,9 @@ import { createServer } from 'node:http';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { z } from 'zod';
-import { homePage, messagePage, tablePage } from './pages.js';
+import { actionPage, homePage, messagePage, tablePage } from './pages.js';
 import { createSources } from './sources.js';
-import { createWorkbenchStore, identifier, previewWorkbench, readTable, workbenchSchema } from './workbenches.js';
+import { createWorkbenchStore, identifier, previewWorkbench, readTable, runRowAction, workbenchSchema } from './workbenches.js';
 
 export async function createRunner({ dataDir = '.workbench', sourcesFile, env = process.env } = {}) {
   const sources = await createSources(sourcesFile, env);
@@ -21,7 +21,7 @@ export async function createRunner({ dataDir = '.workbench', sourcesFile, env = 
     }
 
     const baseUrl = 'http://127.0.0.1' + (port === 80 ? '' : ':' + port);
-    const { pathname } = new URL(request.url, baseUrl);
+    const { pathname, searchParams } = new URL(request.url, baseUrl);
     if (pathname === '/mcp') {
       if (request.method !== 'POST') {
         response.writeHead(405, { allow: 'POST' }).end();
@@ -42,6 +42,29 @@ export async function createRunner({ dataDir = '.workbench', sourcesFile, env = 
         return;
       }
 
+      const actionMatch = pathname.match(/^\/workbenches\/([^/]+)\/actions\/([^/]+)$/);
+      if (actionMatch && actionMatch.slice(1).every(id => identifier.safeParse(id).success)) {
+        if (request.method !== 'POST') {
+          response.writeHead(405, { allow: 'POST' }).end();
+          return;
+        }
+        if (origin !== 'http://' + host) {
+          response.writeHead(403).end('Open the saved workbench to run this action.');
+          return;
+        }
+
+        const [, id, actionId] = actionMatch;
+        const workbench = await store.get(id);
+        const action = workbench?.actions?.find(({ id }) => id === actionId);
+        if (action) {
+          const result = await runRowAction(workbench, action, searchParams.get('row'), sources)
+            .catch(error => ({ status: 'failed', message: error.message }));
+          const status = { success: 200, 'missing-row': 409, failed: 502, unknown: 502 }[result.status];
+          sendPage(response, status, actionPage(workbench, action, result));
+          return;
+        }
+      }
+
       const match = pathname.match(/^\/workbenches\/([^/]+)$/);
       if (request.method === 'GET' && match && identifier.safeParse(match[1]).success) {
         const workbench = await store.get(match[1]);
@@ -60,7 +83,7 @@ export async function createRunner({ dataDir = '.workbench', sourcesFile, env = 
 
 function createWorkbenchMcp({ sources, store, baseUrl }) {
   const mcp = new McpServer({ name: 'mcp2bench', version: '0.1.0' }, {
-    instructions: 'To build a workbench, list external tools, preview a source read, map the returned records into columns, preview the draft, then save and share its web address.',
+    instructions: 'To build a workbench, list external tools, preview a source read, map the returned records into columns, preview the draft, then save and share its web address. Use writable tools only as row actions on saved workbenches.',
   });
   const summary = ({ id, title }) => ({ id, title, url: `${baseUrl}/workbenches/${id}` });
 
@@ -102,6 +125,7 @@ function registerTool(mcp, name, description, inputSchema, run, annotations = { 
 function sendPage(response, status, content) {
   response.writeHead(status, {
     'cache-control': 'no-store',
+    'content-security-policy': "frame-ancestors 'none'",
     'content-type': 'text/html; charset=utf-8',
   }).end(content);
 }

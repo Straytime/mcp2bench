@@ -1,3 +1,5 @@
+import { webUrl } from './workbenches.js';
+
 const escapedCharacters = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
 
 export function escapeHtml(value) {
@@ -11,12 +13,43 @@ export function homePage(workbenches) {
   return page('MCP2bench', body);
 }
 
-export function tablePage({ title, columns, rows }) {
+export function tablePage({ id, title, columns, rows, actions = [] }) {
   const headings = columns.map(({ label }) => `<th scope="col">${escapeHtml(label)}</th>`).join('');
+  const actionHeading = actions.length ? '<th scope="col">操作</th>' : '';
+  const columnCount = columns.length + (actions.length ? 1 : 0);
   const body = rows.length
-    ? rows.map(({ cells }) => `<tr>${cells.map((value, index) => `<td>${cell(value, columns[index])}</td>`).join('')}</tr>`).join('')
-    : `<tr><td colspan="${columns.length}">暂无记录</td></tr>`;
-  return page(title, `<div class="table-scroll"><table><thead><tr>${headings}</tr></thead><tbody>${body}</tbody></table></div>`, true);
+    ? rows.map(({ key, cells }) => {
+        const data = cells.map((value, index) => `<td>${cell(value, columns[index])}</td>`).join('');
+        return `<tr>${data}${actions.length ? actionCell(id, key, actions) : ''}</tr>`;
+      }).join('')
+    : `<tr><td colspan="${columnCount}">暂无记录</td></tr>`;
+  return page(title, `<div class="table-scroll"><table><thead><tr>${headings}${actionHeading}</tr></thead><tbody>${body}</tbody></table></div>`, true);
+}
+
+function actionCell(workbenchId, key, actions) {
+  const query = new URLSearchParams({ row: key });
+  const forms = actions.map(({ id, label }) =>
+    `<form method="post" action="/workbenches/${workbenchId}/actions/${id}?${query}"><button type="submit">${escapeHtml(label)}</button></form>`);
+  return `<td><div class="row-actions">${forms.join('')}</div></td>`;
+}
+
+export function actionPage(workbench, action, result) {
+  let content;
+  switch (result.status) {
+    case 'success':
+      content = `<p>操作成功。<a href="${escapeHtml(result.url)}" target="_blank" rel="noreferrer">查看结果</a></p>`;
+      break;
+    case 'unknown':
+      content = '<p>操作结果不确定。请先到源系统核对，再决定是否重试。</p>';
+      break;
+    case 'missing-row':
+      content = '<p>这条记录已经不在当前工作台中。请返回工作台查看最新记录。</p>';
+      break;
+    case 'failed':
+      content = `<p>操作失败。${escapeHtml(result.message)}</p>`;
+      break;
+  }
+  return page(action.label, `${content}<p><a href="/workbenches/${workbench.id}">返回${escapeHtml(workbench.title)}</a></p>`, true);
 }
 
 export function messagePage(title, message) {
@@ -26,13 +59,8 @@ export function messagePage(title, message) {
 function cell(value, column) {
   if (value === null) return '';
   const text = escapeHtml(typeof value === 'object' ? JSON.stringify(value) : value);
-  if (column.type === 'link' && typeof value === 'string') {
-    const url = URL.parse(value);
-    if (url && ['http:', 'https:'].includes(url.protocol)) {
-      return `<a href="${escapeHtml(url.href)}" target="_blank" rel="noreferrer">${text}</a>`;
-    }
-  }
-  return text;
+  const url = column.type === 'link' ? webUrl(value) : null;
+  return url ? `<a href="${escapeHtml(url)}" target="_blank" rel="noreferrer">${text}</a>` : text;
 }
 
 function page(title, body, showHome = false) {
@@ -54,6 +82,8 @@ function page(title, body, showHome = false) {
   th { background: #eef2ed; }
   tr:last-child td { border-bottom: 0; }
   tbody a { overflow-wrap: anywhere; }
+  .row-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+  button { font: inherit; color: #176041; border: 1px solid #9ab2a3; background: #fff; border-radius: 0.3rem; padding: 0.25rem 0.6rem; cursor: pointer; }
 </style>
 </head>
 <body>

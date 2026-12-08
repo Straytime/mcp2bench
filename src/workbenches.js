@@ -20,6 +20,17 @@ const querySchema = z.strictObject({
     .describe('Keep records whose field exactly matches the specified value.'),
 });
 
+const actionSchema = z.strictObject({
+  id: identifier,
+  label: z.string().trim().min(1),
+  source: z.string().min(1),
+  tool: z.string().min(1),
+  args: z.record(z.string(), z.unknown()).optional().describe('Fixed tool arguments, such as a target repository.'),
+  rowArgs: z.record(z.string(), pointer)
+    .describe('Tool argument names mapped to JSON Pointers in the selected record.'),
+  resultUrlPath: pointer.describe('Path to the HTTP(S) result link in the tool response.'),
+});
+
 export const workbenchSchema = z.strictObject({
   id: identifier,
   title: z.string().trim().min(1),
@@ -30,6 +41,15 @@ export const workbenchSchema = z.strictObject({
     path: pointer,
     type: z.enum(['text', 'link']).optional().describe('Text by default; link renders a web address.'),
   })).min(1),
+  actions: z.array(actionSchema).optional().describe('Row actions shown on the saved workbench. Requires a stable rowKey.'),
+}).superRefine(({ actions, rowKey }, context) => {
+  if (!actions?.length) return;
+  if (rowKey === undefined) {
+    context.addIssue({ code: 'custom', path: ['rowKey'], message: 'Actions require a stable rowKey.' });
+  }
+  if (new Set(actions.map(action => action.id)).size !== actions.length) {
+    context.addIssue({ code: 'custom', path: ['actions'], message: 'Actions must have unique ids.' });
+  }
 });
 
 export function readPointer(value, path) {
@@ -66,7 +86,8 @@ export async function readTable(workbench, sources) {
     keys.add(key);
     return { key, record, cells: columns.map(({ path }) => readPointer(record, path) ?? null) };
   });
-  return { id, title, columns, rows };
+  const actions = workbench.actions?.map(({ id, label }) => ({ id, label }));
+  return { id, title, columns, rows, ...(actions?.length && { actions }) };
 }
 
 export async function previewWorkbench(workbench, sources) {
@@ -76,7 +97,37 @@ export async function previewWorkbench(workbench, sources) {
       throw new Error(`Column "${column.label}" has no field at path "${column.path}".`);
     }
   }
+  for (const action of workbench.actions ?? []) {
+    await sources.checkWrite(action);
+    for (const { record } of table.rows) actionArgs(action, record);
+  }
   return { ...table, rows: table.rows.map(({ key, cells }) => ({ key, cells })) };
+}
+
+export async function runRowAction(workbench, action, rowKey, sources) {
+  const { rows } = await readTable(workbench, sources);
+  const row = rows.find(({ key }) => key === rowKey);
+  if (!row) return { status: 'missing-row' };
+  const args = actionArgs(action, row.record);
+  const result = await sources.write({ ...action, args });
+  const url = webUrl(readPointer(result, action.resultUrlPath));
+  return url ? { status: 'success', url } : { status: 'unknown' };
+}
+
+function actionArgs(action, record) {
+  const fields = Object.entries(action.rowArgs).map(([argument, path]) => {
+    const value = readPointer(record, path);
+    if (value === undefined) {
+      throw new Error(`Action "${action.label}" needs a field at "${path}" for argument "${argument}".`);
+    }
+    return [argument, value];
+  });
+  return { ...action.args, ...Object.fromEntries(fields) };
+}
+
+export function webUrl(value) {
+  const url = typeof value === 'string' ? URL.parse(value) : null;
+  return url && ['http:', 'https:'].includes(url.protocol) ? url.href : null;
 }
 
 export function createWorkbenchStore(dataDir) {

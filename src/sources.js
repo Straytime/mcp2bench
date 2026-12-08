@@ -7,6 +7,7 @@ const sourceConfig = z.record(z.string(), z.strictObject({
   url: z.url({ protocol: /^https?$/ }),
   headers: z.record(z.string(), z.string()).optional(),
   read: z.array(z.string()).optional(),
+  write: z.array(z.string().min(1)).optional(),
 }));
 
 export async function createSources(sourcesFile, env) {
@@ -34,10 +35,14 @@ export async function createSources(sourcesFile, env) {
     try {
       await client.connect(transport);
       const tools = await discover(client);
-      return await run(client, tools.map(tool => ({
-        ...tool,
-        readable: tool.annotations?.readOnlyHint === true || source.read?.includes(tool.name) === true,
-      })));
+      return await run(client, tools.map(tool => {
+        const writable = source.write?.includes(tool.name) === true;
+        return {
+          ...tool,
+          writable,
+          readable: !writable && (tool.annotations?.readOnlyHint === true || source.read?.includes(tool.name) === true),
+        };
+      }));
     } catch (error) {
       const detail = [401, 403].includes(error.code)
         ? `HTTP ${error.code}. Check the configured Authorization header, token validity, and repository or service access.`
@@ -53,6 +58,16 @@ export async function createSources(sourcesFile, env) {
     }
   }
 
+  function withTool({ source, tool }, access, run) {
+    return withSource(source, (client, tools) => {
+      const match = tools.find(candidate => candidate.name === tool);
+      if (!match) throw new Error(`Tool "${tool}" was not advertised. Check the tool name and enabled toolsets.`);
+      const enabled = access === 'read' ? match.readable : match.writable;
+      if (!enabled) throw new Error(`Tool "${tool}" is not enabled for ${access} calls.`);
+      return run(client);
+    });
+  }
+
   return {
     async list() {
       return Promise.all(Object.keys(settings).map(async source => {
@@ -65,11 +80,17 @@ export async function createSources(sourcesFile, env) {
       }));
     },
     async read({ source, tool, args = {} }) {
-      return withSource(source, async (client, tools) => {
-        const match = tools.find(candidate => candidate.name === tool);
-        if (!match) throw new Error(`Tool "${tool}" was not advertised. Check the tool name and enabled toolsets.`);
-        if (!match.readable) throw new Error(`Tool "${tool}" is not enabled for read calls.`);
-        return unwrap(await client.callTool({ name: tool, arguments: args }));
+      return withTool({ source, tool }, 'read', async client =>
+        unwrap(await client.callTool({ name: tool, arguments: args })));
+    },
+    async checkWrite(action) {
+      await withTool(action, 'write', () => {});
+    },
+    async write({ source, tool, args }) {
+      return withTool({ source, tool }, 'write', async client => {
+        const result = await client.callTool({ name: tool, arguments: args }).catch(() => null);
+        if (result === null) return null;
+        return unwrap(result);
       });
     },
   };

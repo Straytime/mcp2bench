@@ -76,6 +76,35 @@ codex mcp add mcp2bench --url http://127.0.0.1:4321/mcp
 
 路径采用 JSON Pointer。例如 `/workflow_runs` 选择结果里的数组，列的 `path` 从单条记录取值。结果本身就是数组时可省略 `resultPath`。每次保存都会先用真实只读查询验证工作台。
 
+## 给失败构建添加「创建排查单」
+
+给目标仓库授予 GitHub 令牌的 Issues 写权限。在上面的 GitHub 连接中将 `X-MCP-Toolsets` 改为 `actions,issues`，并给 `github` 添加 `"write": ["issue_write"]`。重启运行器后，`list_source_tools` 会显示该工具的 `writable` 为 `true`。
+
+给工作台设置稳定的 `rowKey`，并在 `columns` 同级添加 `actions`。将示例中的 `owner` 和 `repo` 换成有权创建 Issue 的目标仓库。
+
+```json
+{
+  "actions": [
+    {
+      "id": "create-issue",
+      "label": "创建排查单",
+      "source": "github",
+      "tool": "issue_write",
+      "args": {
+        "method": "create",
+        "owner": "your-org",
+        "repo": "incident-log",
+        "title": "跟进失败构建"
+      },
+      "rowArgs": { "body": "/html_url" },
+      "resultUrlPath": "/url"
+    }
+  ]
+}
+```
+
+`args` 是固定参数，`rowArgs` 从点击的记录读取字段。上例把原构建链接放进 Issue 正文。预览和保存时只验证工具是否可用并读取数据。在已保存的网页上点某行的「创建排查单」才会写入 GitHub。成功后打开结果链接即可核对。如果页面提示结果不确定，先在目标仓库查看 Issue 是否已经创建。
+
 ## 数据位置
 
 定义默认保存在 `.workbench/`，可用 `WORKBENCH_DATA_DIR` 指定别的位置。端口用 `WORKBENCH_PORT` 指定，连接配置文件用 `WORKBENCH_SOURCES` 指定。使用同一数据目录和端口重启，工作台地址保持可用。
