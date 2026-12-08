@@ -12,6 +12,8 @@
 
 在 GitHub 查阅或发布 Issue 和规格，见 [Issue 跟踪约定](docs/agents/issue-tracker.md)。
 
+使用 `to-tickets` 拆分本项目规格时，直接发布子工单并设置阻塞关系。
+
 ### Triage labels
 
 为 Issue 分诊时，按 [分诊标签](docs/agents/triage-labels.md) 选择状态。
