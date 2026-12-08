@@ -7,6 +7,7 @@ test('the MCP App opens an existing workbench with current rows and their stable
   let records = [
     { id: 'build-a', repository: 'org/backend', branch: 'main', url: 'https://example.test/runs/1' },
     { id: 'build-b', repository: 'org/frontend', branch: 'release', url: 'https://example.test/runs/2' },
+    { id: 'build-c', repository: 'org/other', branch: { note: 'Not a text filter value' }, url: 'https://example.test/runs/3' },
   ];
   const source = await startSource(t, mcp => {
     mcp.registerTool('list_builds', { annotations: { readOnlyHint: true } }, () => ({
@@ -17,12 +18,12 @@ test('the MCP App opens an existing workbench with current rows and their stable
   const workbench = {
     id: 'release-triage', title: '发布排查台', rowKey: '/id',
     query: { source: 'github', tool: 'list_builds' },
-    columns: [{ label: '构建链接', path: '/url', type: 'link' }],
+    columns: [{ label: '构建链接', path: '/url' }],
     filters: [{ id: 'branch', label: '分支', path: '/branch' }, { id: 'repository', label: '仓库', path: '/repository' }],
   };
   const saved = await call(client, 'save_workbench', { workbench });
   assert.equal(saved.isError, undefined, saved.content[0].text);
-  records = [records[1], records[0]];
+  records = [records[1], records[0], records[2]];
 
   const { tools } = await client.listTools();
   const open = tools.find(tool => tool.name === 'open_workbench');
@@ -39,6 +40,7 @@ test('the MCP App opens an existing workbench with current rows and their stable
   assert.deepEqual(table.rows.map(row => [row.key, row.cells[0], row.filterValues[0]]), [
     ['build-b', 'https://example.test/runs/2', 'release'],
     ['build-a', 'https://example.test/runs/1', 'main'],
+    ['build-c', 'https://example.test/runs/3', null],
   ]);
   assert.equal((await fetch(table.url)).status, 200);
 
@@ -61,6 +63,7 @@ test('the MCP App opens an existing workbench with current rows and their stable
     assert.equal(selection.value, '未选中记录');
     host.filter(branch, '');
     assert.equal(visible().length, 1);
+    assert.equal(host.document.querySelector('tbody a'), null);
     visible()[0].click();
     assert.equal(selection.value, 'build-b');
 

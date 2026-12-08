@@ -27,12 +27,15 @@ export function registerWorkbenchApp(mcp, { sources, store, summary }) {
       structuredContent: {
         ...details,
         canAsk: workbench.rowKey !== undefined,
-        columns: columns.map(({ label }) => label),
+        columns: columns.map(({ label, type }) => ({ label, type })),
         filters: filters.map(({ label }) => label),
         rows: rows.map(({ key, record, source, cells }) => ({
           key, source, cells,
-          links: cells.map((value, index) => columns[index].type === 'link' ? webUrl(value) : null),
-          filterValues: filters.map(({ path }) => readPointer(record, path) ?? null),
+          links: cells.map(webUrl),
+          filterValues: filters.map(({ path }) => {
+            const value = readPointer(record, path);
+            return typeof value === 'string' ? value : null;
+          }),
         })),
       },
     };

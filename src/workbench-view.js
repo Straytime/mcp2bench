@@ -30,7 +30,8 @@ app.ontoolresult = result => {
   selected = undefined;
   view.querySelector('h1').textContent = table.title;
   standalone.href = table.url;
-  const columns = table.canAsk ? ['选择', ...table.columns] : table.columns;
+  const labels = table.columns.map(({ label }) => label);
+  const columns = table.canAsk ? ['选择', ...labels] : labels;
   heading.replaceChildren(...columns.map(label => {
     const cell = document.createElement('th');
     cell.scope = 'col';
@@ -79,7 +80,7 @@ function renderRows() {
       const cell = line.insertCell();
       const label = value !== null && typeof value === 'object' ? JSON.stringify(value) : String(value ?? '');
       const url = row.links[index];
-      if (url) {
+      if (url && table.columns[index].type === 'link') {
         const link = document.createElement('a');
         link.href = url;
         link.textContent = label;
