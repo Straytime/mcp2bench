@@ -18,7 +18,12 @@ test('the MCP App opens an existing workbench with current rows and their stable
   const workbench = {
     id: 'release-triage', title: '发布排查台', rowKey: '/id',
     query: { source: 'github', tool: 'list_builds' },
-    columns: [{ label: '构建链接', path: '/url' }],
+    columns: [
+      { label: '构建链接', path: '/url' },
+      { label: '仓库', path: '/repository' },
+      { label: '分支', path: '/branch' },
+      { label: '打开构建', path: '/url', type: 'link' },
+    ],
     filters: [{ id: 'branch', label: '分支', path: '/branch' }, { id: 'repository', label: '仓库', path: '/repository' }],
   };
   const saved = await call(client, 'save_workbench', { workbench });
@@ -73,6 +78,160 @@ test('the MCP App opens an existing workbench with current rows and their stable
     ]);
     assert.equal(question.value, '');
     assert.match(status.textContent, /已交给当前对话/);
+
+    host.document.querySelector('#annotate-element').click();
+    host.document.querySelector('tbody button').click();
+    assert.match(host.document.querySelector('#selection').value, /整行/);
+    send.click();
+    await new Promise(setImmediate);
+    const reference = elementReference(host.messages[1]);
+    assert.equal(reference.type, 'row');
+    assert.equal(reference.source, 'github');
+    assert.deepEqual(reference.links, ['https://example.test/runs/2']);
+    assert.equal(Object.hasOwn(reference, 'rowKey'), false);
+  });
+
+  await t.test('the user can preview and send different fields from the same row', async t => {
+    const host = await openView(t, resource.contents[0].text, opened);
+    const { document } = host;
+    const annotate = document.querySelector('#annotate-element');
+    const selection = document.querySelector('#selection');
+    const question = document.querySelector('#question');
+    const send = document.querySelector('button[type=submit]');
+    const [, , repository, branch] = document.querySelector('tbody tr').cells;
+
+    repository.click();
+    assert.equal(send.disabled, true);
+    annotate.click();
+    host.point(repository);
+    assert.equal(document.querySelector('[data-annotation-hover]'), repository);
+    host.point(branch);
+    assert.equal(document.querySelector('[data-annotation-hover]'), branch);
+
+    repository.click();
+    assert.match(selection.value, /仓库.*org\/frontend/);
+    assert.equal(send.disabled, false);
+    assert.equal(host.messages.length, 0);
+    send.click();
+    await new Promise(setImmediate);
+    assert.match(host.messages[0].params.content[0].text, /^我标注了工作台中的元素。\n\n/);
+    assert.deepEqual(elementReference(host.messages[0]), {
+      workbench: 'release-triage', type: 'cell', name: '仓库', value: 'org/frontend',
+      column: { label: '仓库', path: '/repository' }, rowKey: 'build-b', source: 'github', links: ['https://example.test/runs/2'],
+    });
+
+    branch.click();
+    assert.match(selection.value, /分支.*release/);
+    host.type(question, '解释这个分支');
+    send.click();
+    await new Promise(setImmediate);
+    assert.match(host.messages[1].params.content[0].text, /^解释这个分支\n\n/);
+    assert.deepEqual(elementReference(host.messages[1]).column, { label: '分支', path: '/branch' });
+    assert.equal(elementReference(host.messages[1]).rowKey, 'build-b');
+  });
+
+  await t.test('annotation can target a row, header, data link or filter and leave browsing available', async t => {
+    const host = await openView(t, resource.contents[0].text, opened, { openLinks: {} });
+    const { document } = host;
+    const annotate = document.querySelector('#annotate-element');
+    const selection = document.querySelector('#selection');
+    const send = document.querySelector('button[type=submit]');
+    const branch = document.querySelector('select');
+    host.filter(branch, 'release');
+    assert.equal(document.querySelectorAll('tbody tr').length, 1);
+
+    annotate.click();
+    const row = document.querySelector('tbody tr');
+    const visibleLink = row.querySelector('a');
+    host.point(row.cells[0]);
+    assert.equal(document.querySelector('[data-annotation-hover]'), row);
+    row.querySelector('input').click();
+    assert.match(selection.value, /整行.*build-b/);
+    document.querySelector('thead th:nth-child(3)').click();
+    assert.equal(selection.value, '表头 · 仓库');
+    visibleLink.click();
+    assert.match(selection.value, /链接.*打开构建/);
+    assert.equal(host.messages.length, 0);
+    send.click();
+    await new Promise(setImmediate);
+    assert.deepEqual(elementReference(host.messages[0]), {
+      workbench: 'release-triage', type: 'link', name: '打开构建', value: 'https://example.test/runs/2',
+      column: { label: '打开构建', path: '/url' }, url: 'https://example.test/runs/2',
+      rowKey: 'build-b', source: 'github', links: ['https://example.test/runs/2'],
+    });
+
+    assert.equal(host.press(branch).defaultPrevented, true);
+    branch.click();
+    assert.match(selection.value, /筛选.*分支.*release/);
+    send.click();
+    await new Promise(setImmediate);
+    assert.deepEqual(elementReference(host.messages[1]), {
+      workbench: 'release-triage', type: 'filter', name: '分支', filter: { id: 'branch', path: '/branch' }, value: 'release',
+    });
+    document.querySelector('#clear-selection').click();
+    assert.equal(annotate.getAttribute('aria-pressed'), 'true');
+    assert.equal(send.disabled, true);
+    assert.equal(host.messages.length, 2);
+
+    visibleLink.click();
+    document.querySelector('#cancel-annotation').click();
+    assert.equal(selection.value, '未选中记录');
+    assert.equal(annotate.getAttribute('aria-pressed'), 'false');
+    assert.equal(send.disabled, true);
+    assert.equal(host.press(branch).defaultPrevented, false);
+    visibleLink.click();
+    await new Promise(setImmediate);
+    assert.deepEqual(host.messages.slice(2).map(({ method, params }) => ({ method, params })), [
+      { method: 'ui/open-link', params: { url: 'https://example.test/runs/2' } },
+    ]);
+    host.filter(branch, 'main');
+    assert.deepEqual([...document.querySelectorAll('tbody input')].map(radio => radio.getAttribute('aria-label')), ['选择 build-a']);
+  });
+
+  await t.test('a rejected element send keeps the annotation and retries it verbatim with separate context', async t => {
+    const host = await openView(t, resource.contents[0].text, opened, { updateModelContext: {} });
+    const { document } = host;
+    const question = document.querySelector('#question');
+    const send = document.querySelector('button[type=submit]');
+    const selection = document.querySelector('#selection');
+    const status = document.querySelector('#status');
+    const branch = document.querySelector('tbody tr').cells[3];
+    const prompt = '  请解释这个分支。\n需要原文。  ';
+    document.querySelector('#annotate-element').click();
+    branch.click();
+    host.type(question, prompt);
+    host.messageResult = { isError: true };
+    send.click();
+    await new Promise(setImmediate);
+    assert.match(status.textContent, /发送失败.*文字和选区已保留/);
+    assert.equal(question.value, prompt);
+    assert.equal(selection.value, '单元格 · 分支 · release');
+    assert.equal(send.disabled, false);
+
+    host.messageResult = {};
+    send.click();
+    await new Promise(setImmediate);
+    assert.deepEqual(host.messages.filter(({ method }) => method === 'ui/message').map(({ params }) => params.content), [
+      [{ type: 'text', text: prompt }],
+      [{ type: 'text', text: prompt }],
+    ]);
+    assert.deepEqual(host.messages.filter(({ method }) => method === 'ui/update-model-context').map(elementReference), [
+      { workbench: 'release-triage', type: 'cell', name: '分支', value: 'release', column: { label: '分支', path: '/branch' },
+        rowKey: 'build-b', source: 'github', links: ['https://example.test/runs/2'] },
+      { workbench: 'release-triage', type: 'cell', name: '分支', value: 'release', column: { label: '分支', path: '/branch' },
+        rowKey: 'build-b', source: 'github', links: ['https://example.test/runs/2'] },
+    ]);
+    assert.equal(question.value, '');
+    assert.match(status.textContent, /已交给当前对话/);
+
+    const repository = document.querySelector('tbody tr').cells[2];
+    repository.click();
+    host.contextResult = { isError: true };
+    send.click();
+    await new Promise(setImmediate);
+    assert.deepEqual(host.context, []);
+    assert.match(host.messages.at(-1).params.content[0].text, /^我标注了工作台中的元素。\n\n/);
+    assert.equal(elementReference(host.messages.at(-1)).name, '仓库');
   });
 
   await t.test('filtering and switching rows keeps questions bound to the chosen record, including after a send failure', async t => {
@@ -94,7 +253,7 @@ test('the MCP App opens an existing workbench with current rows and their stable
     assert.equal(selection.value, '未选中记录');
     host.filter(branch, '');
     assert.equal(visible().length, 1);
-    assert.equal(host.document.querySelector('tbody a'), null);
+    assert.equal(host.document.querySelector('tbody td:nth-child(2) a'), null);
     visible()[0].click();
     assert.equal(selection.value, 'build-b');
 
@@ -199,6 +358,11 @@ test('the MCP App opens an existing workbench with current rows and their stable
   });
 });
 
+function elementReference(message) {
+  const text = message.params.content[0].text;
+  return JSON.parse(text.slice(text.indexOf('工作台选区（元素引用）：') + '工作台选区（元素引用）：'.length));
+}
+
 async function openView(t, html, toolResult, hostCapabilities = {}) {
   const { promise: initialized, resolve } = Promise.withResolvers();
   const { promise: cancelled, resolve: cancel } = Promise.withResolvers();
@@ -212,14 +376,26 @@ async function openView(t, html, toolResult, hostCapabilities = {}) {
       if (request.method === 'ui/initialize') {
         receive({ id: request.id, result: { protocolVersion: '2026-01-26', hostInfo: { name: 'test', version: '1' }, hostCapabilities, hostContext: {} } });
       }
-      if (['ui/update-model-context', 'ui/message'].includes(request.method)) {
+      if (['ui/update-model-context', 'ui/message', 'ui/open-link'].includes(request.method)) {
         const message = JSON.parse(JSON.stringify(request));
         host.messages.push(message);
-        if (request.method === 'ui/update-model-context') host.context = message.params.content;
-        const result = request.method === 'ui/message' ? host.messageResult : {};
+        let result = {};
+        if (request.method === 'ui/message') result = host.messageResult;
+        if (request.method === 'ui/update-model-context') {
+          result = message.params.content.length ? host.contextResult ?? {} : {};
+          if (!result.isError) host.context = message.params.content;
+        }
         if (result !== null) receive({ id: request.id, result });
       }
       if (request.method === 'notifications/cancelled') cancel();
+    },
+    point(target) {
+      target.dispatchEvent(new frame.MouseEvent('pointerover', { bubbles: true }));
+    },
+    press(target) {
+      const event = new frame.MouseEvent('pointerdown', { bubbles: true, cancelable: true });
+      target.dispatchEvent(event);
+      return event;
     },
     filter(select, value) {
       select.value = value;
