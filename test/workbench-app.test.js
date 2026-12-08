@@ -234,6 +234,97 @@ test('the MCP App opens an existing workbench with current rows and their stable
     assert.equal(elementReference(host.messages.at(-1)).name, '仓库');
   });
 
+  await t.test('the current conversation reads the same crop the user confirmed, after a rejected send', async t => {
+    const host = await openView(t, resource.contents[0].text, opened, {}, { capturePreview: true });
+    host.callTool = ({ name, arguments: args }) => call(client, name, args);
+    const { document } = host;
+    const preview = document.querySelector('img[alt="裁剪预览"]');
+    const annotate = document.querySelector('#annotate-region');
+    const question = document.querySelector('#question');
+    const send = document.querySelector('button[type=submit]');
+    const status = document.querySelector('#status');
+
+    assert.ok(annotate, 'the workbench offers region selection');
+    assert.deepEqual(tools.find(tool => tool.name === 'stage_workbench_crop')._meta.ui.visibility, ['app']);
+    annotate.click();
+    host.drag(document.querySelector('tbody td'), [70, 64], [-5, 4]);
+    await waitFor(() => preview.getAttribute('src'), status);
+    assert.equal(preview.hidden, false);
+    assert.deepEqual(host.cropSize, [60, 44]);
+    const confirmed = preview.getAttribute('src');
+    assert.match(confirmed, /^data:image\/png;base64,/);
+    assert.deepEqual(host.toolCalls, []);
+    assert.deepEqual(host.messages, []);
+
+    const prompt = '  请描述我框选的内容。\n保留相对位置。  ';
+    host.type(question, prompt);
+    const stage = host.callTool;
+    host.callTool = async () => ({ isError: true, content: [] });
+    send.click();
+    await waitFor(() => status.textContent.includes('图片发送失败'), status);
+    assert.equal(preview.getAttribute('src'), confirmed);
+    assert.equal(question.value, prompt);
+    assert.deepEqual(host.messages, []);
+
+    host.callTool = stage;
+    host.messageResult = { isError: true };
+    send.click();
+    await waitFor(() => status.textContent.includes('发送失败'), status);
+    assert.match(status.textContent, /文字和选区已保留/);
+    assert.equal(preview.getAttribute('src'), confirmed);
+    assert.equal(question.value, prompt);
+    assert.equal(send.disabled, false);
+
+    host.messageResult = {};
+    send.click();
+    await waitFor(() => status.textContent.includes('已交给当前对话'), status);
+    assert.equal(host.messages.length, 2);
+    for (const { params } of host.messages) {
+      const [{ text }] = params.content;
+      assert.ok(text.startsWith(prompt + '\n\n'));
+      assert.match(text, /release-triage/);
+      assert.match(text, /read_workbench_crop/);
+      const [reference] = text.match(/[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}/);
+      const image = await call(client, 'read_workbench_crop', { reference });
+      assert.deepEqual(image.content, [{ type: 'image', mimeType: 'image/png', data: confirmed.split(',')[1] }]);
+    }
+    assert.equal(question.value, '');
+  });
+
+  await t.test('a crop can be cleared or replaced and sent without a note', async t => {
+    const host = await openView(t, resource.contents[0].text, opened, {}, { capturePreview: true });
+    host.callTool = ({ name, arguments: args }) => call(client, name, args);
+    const { document } = host;
+    const preview = document.querySelector('img[alt="裁剪预览"]');
+    const status = document.querySelector('#status');
+    const send = document.querySelector('button[type=submit]');
+    const target = document.querySelector('tbody td');
+    const annotate = document.querySelector('#annotate-region');
+    annotate.click();
+    host.drag(target, [40, 50], [40, 50]);
+    assert.equal(send.disabled, true);
+    assert.equal(preview.hidden, true);
+
+    host.drag(target, [40, 50], [80, 100]);
+    await waitFor(() => !preview.hidden, status);
+    document.querySelector('#clear-selection').click();
+    assert.equal(annotate.getAttribute('aria-pressed'), 'true');
+    assert.equal(preview.hidden, true);
+    assert.equal(send.disabled, true);
+
+    host.drag(target, [90, 110], [45, 73]);
+    await waitFor(() => !preview.hidden, status);
+    assert.deepEqual(host.cropSize, [45, 37]);
+    send.click();
+    await waitFor(() => status.textContent.includes('已交给当前对话'), status);
+    assert.match(host.messages[0].params.content[0].text, /^我框选了工作台中的区域。/);
+    assert.equal(host.toolCalls.length, 1);
+    document.querySelector('#cancel-annotation').click();
+    assert.equal(preview.hidden, true);
+    assert.equal(send.disabled, true);
+    assert.equal(annotate.getAttribute('aria-pressed'), 'false');
+  });
+
   await t.test('filtering and switching rows keeps questions bound to the chosen record, including after a send failure', async t => {
     const host = await openView(t, resource.contents[0].text, opened);
     const [branch, repository] = host.document.querySelectorAll('select');
@@ -363,12 +454,21 @@ function elementReference(message) {
   return JSON.parse(text.slice(text.indexOf('工作台选区（元素引用）：') + '工作台选区（元素引用）：'.length));
 }
 
-async function openView(t, html, toolResult, hostCapabilities = {}) {
+async function waitFor(ready, status) {
+  for (let attempt = 0; attempt < 75; attempt++) {
+    if (ready()) return;
+    await new Promise(resolve => setTimeout(resolve, 20));
+  }
+  assert.fail(status.textContent);
+}
+
+async function openView(t, html, toolResult, hostCapabilities = {}, { capturePreview = false } = {}) {
   const { promise: initialized, resolve } = Promise.withResolvers();
   const { promise: cancelled, resolve: cancel } = Promise.withResolvers();
   let frame;
   const host = {
     messages: [],
+    toolCalls: [],
     cancelled,
     messageResult: {},
     postMessage(request) {
@@ -388,6 +488,14 @@ async function openView(t, html, toolResult, hostCapabilities = {}) {
         if (result !== null) receive({ id: request.id, result });
       }
       if (request.method === 'notifications/cancelled') cancel();
+      if (request.method === 'tools/call') {
+        const params = JSON.parse(JSON.stringify(request.params));
+        host.toolCalls.push(params);
+        host.callTool(params).then(
+          result => receive({ id: request.id, result }),
+          error => receive({ id: request.id, error: { code: -32603, message: error.message } }),
+        );
+      }
     },
     point(target) {
       target.dispatchEvent(new frame.MouseEvent('pointerover', { bubbles: true }));
@@ -396,6 +504,18 @@ async function openView(t, html, toolResult, hostCapabilities = {}) {
       const event = new frame.MouseEvent('pointerdown', { bubbles: true, cancelable: true });
       target.dispatchEvent(event);
       return event;
+    },
+    drag(target, start, end) {
+      const surface = host.document.querySelector('#workbench-content');
+      surface.getBoundingClientRect = () => new frame.DOMRect(10, 20, 240, 180);
+      surface.setPointerCapture = () => {};
+      for (const [name, element, [clientX, clientY]] of [
+        ['pointerdown', target, start], ['pointermove', surface, end], ['pointerup', surface, end],
+      ]) {
+        const event = new frame.MouseEvent(name, { bubbles: true, cancelable: true, clientX, clientY });
+        Object.defineProperty(event, 'pointerId', { value: 1 });
+        element.dispatchEvent(event);
+      }
     },
     filter(select, value) {
       select.value = value;
@@ -418,6 +538,7 @@ async function openView(t, html, toolResult, hostCapabilities = {}) {
       frame = window;
       Object.defineProperty(window, 'parent', { value: host });
       window.ResizeObserver = class { observe() {} };
+      if (capturePreview) simulateCanvas(window, host);
       const { setTimeout } = window;
       window.setTimeout = (callback, delay, ...args) =>
         setTimeout(callback, host.messageResult === null ? 0 : delay, ...args);
@@ -429,4 +550,29 @@ async function openView(t, html, toolResult, hostCapabilities = {}) {
   receive({ method: 'ui/notifications/tool-result', params: toolResult });
   await new Promise(setImmediate);
   return host;
+}
+
+function simulateCanvas(window, host) {
+  // JSDOM has no layout or rasterizer. Exercise MCP delivery using a PNG from its browser boundary.
+  window.MessageChannel = class {
+    port1 = { close() {} };
+    port2 = { close() {}, postMessage: () => queueMicrotask(() => this.port1.onmessage()) };
+  };
+  window.CSSStyleDeclaration.prototype[Symbol.iterator] = Array.prototype[Symbol.iterator];
+  window.CSS = { supports: () => false };
+  window.Range.prototype.getBoundingClientRect = () => new window.DOMRect();
+  window.Range.prototype.getClientRects = () => [];
+  Object.defineProperty(window.HTMLIFrameElement.prototype, 'contentDocument', { get: () => null });
+  window.HTMLImageElement.prototype.decode = async function () {
+    const svg = decodeURIComponent(this.src.split(',')[1]);
+    const [, width, height] = svg.match(/<svg[^>]*width="(\d+)"[^>]*height="(\d+)"/);
+    Object.defineProperties(this, { naturalWidth: { value: Number(width) }, naturalHeight: { value: Number(height) } });
+  };
+  window.HTMLCanvasElement.prototype.getContext = () => ({
+    drawImage() {}, fillRect() {}, save() {}, restore() {}, setTransform() {},
+  });
+  window.HTMLCanvasElement.prototype.toDataURL = function () {
+    host.cropSize = [this.width, this.height];
+    return 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l7cAAAAASUVORK5CYII=';
+  };
 }

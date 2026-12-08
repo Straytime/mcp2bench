@@ -156,9 +156,16 @@ Use JSON Pointer paths to extract arrays and fields. The runner uses the entire 
 
 ## Use a saved workbench
 
-### Ask about a row in Cursor
+### Send text or an annotation in Cursor
 
-In a local Cursor Agent conversation, ask MCP2bench to open a saved workbench with `open_workbench`. For the GitHub example, use `release-triage` as the workbench ID. Filter by repository or branch, select one build, enter “What step failed?”, and send it to the agent. The workbench adds the selected build reference and sends the question to the same conversation. The agent can use the configured GitHub MCP read tools to look up the failed jobs and steps. Asking about a row requires a stable `rowKey` in the saved definition.
+In a local Cursor Agent conversation, ask MCP2bench to open a saved workbench with `open_workbench`. For the GitHub example, use `release-triage` as the workbench ID. Type a message and click **交给 Agent** to send it to the conversation that opened the workbench.
+
+- **点选元素** lets you select a cell, row, column header, link, or filter. Check the selected label and add an optional note before sending.
+- **框选区域** lets you drag over the visible workbench and preview the cropped image. Add an optional note and send the preview, or drag again to change the selection. Cursor's agent reads the image with `read_workbench_crop`. The local runner keeps the confirmed PNG in memory for ten minutes, or until it restarts.
+
+Use **退出标注** or Esc to return to normal browsing. If sending fails, the workbench keeps your note and selection for retry. If the workbench cannot reach the conversation, ask the agent to reopen it by name or standalone URL.
+
+On a workbench with a stable `rowKey`, you can also select a row and send a question, such as “What step failed?” The agent can use the configured GitHub MCP read tools to look up the selected build.
 
 ### Open the standalone page
 
@@ -176,6 +183,6 @@ Reuse the same data directory, source configuration, and port after a restart. T
 
 ## Verification
 
-`npm test` checks preview, saving, filtering, row actions, and reopening after a restart through the public MCP and web interfaces. It also verifies that the embedded workbench sends the selected record and keeps the question and selection available if sending fails.
+`npm test` checks preview, saving, filtering, row actions, and reopening after a restart through the public MCP and web interfaces. It also verifies text, element and crop delivery through the embedded workbench, including keeping the draft after a failed send.
 
-Run `node --test test/openai-docs.live.js` to check the public OpenAI Docs MCP over the network. For desktop acceptance, use a local Cursor workspace to save a workbench and verify its live data at the standalone URL. For GitHub write-back acceptance, use an authorized test repository and check the resulting issue on GitHub. Restart the runner and use the same workbench address to repeat the check on another build.
+Run `node --test test/openai-docs.live.js` to check the public OpenAI Docs MCP over the network. For desktop acceptance, open a saved workbench in a local Cursor workspace. In the same conversation, send text, a cell with a note, and a crop crossing cells or cutting through part of one. Confirm the agent identifies the exact field and can describe content visible in the preview. Check live data at the standalone URL. For GitHub write-back acceptance, use an authorized test repository and check the resulting issue on GitHub. Restart the runner and use the same workbench address to repeat the check on another build.

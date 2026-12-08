@@ -10,6 +10,7 @@ import { createWorkbenchStore, identifier, previewWorkbench, readTable, runRowAc
 export async function createRunner({ dataDir = '.workbench', sourcesFile, env = process.env } = {}) {
   const sources = await createSources(sourcesFile, env);
   const store = createWorkbenchStore(dataDir);
+  const crops = new Map();
 
   return createServer(async (request, response) => {
     const port = request.socket.localPort;
@@ -29,7 +30,7 @@ export async function createRunner({ dataDir = '.workbench', sourcesFile, env = 
         return;
       }
 
-      const mcp = createWorkbenchMcp({ sources, store, baseUrl });
+      const mcp = createWorkbenchMcp({ sources, store, baseUrl, crops });
       const transport = new StreamableHTTPServerTransport({ enableJsonResponse: true });
       response.on('close', () => void mcp.close());
       await mcp.connect(transport);
@@ -82,7 +83,7 @@ export async function createRunner({ dataDir = '.workbench', sourcesFile, env = 
   });
 }
 
-function createWorkbenchMcp({ sources, store, baseUrl }) {
+function createWorkbenchMcp({ sources, store, baseUrl, crops }) {
   const mcp = new McpServer({ name: 'mcp2bench', version: '0.1.0' }, {
     instructions: 'To build a workbench, list external tools, preview a source read, map the returned records into columns, preview the draft, then save and share its web address. Use writable tools only as row actions on saved workbenches.',
   });
@@ -109,7 +110,7 @@ function createWorkbenchMcp({ sources, store, baseUrl }) {
   registerTool(mcp, 'list_workbenches', 'List saved workbenches and their web addresses.', {}, async () => ({
     workbenches: (await store.list()).map(summary),
   }));
-  registerWorkbenchApp(mcp, { sources, store, summary });
+  registerWorkbenchApp(mcp, { sources, store, summary, crops });
   return mcp;
 }
 
