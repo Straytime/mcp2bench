@@ -4,6 +4,7 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import { z } from 'zod';
 import { actionPage, homePage, messagePage, tablePage } from './pages.js';
 import { createSources } from './sources.js';
+import { registerWorkbenchApp } from './workbench-app.js';
 import { createWorkbenchStore, identifier, previewWorkbench, readTable, runRowAction, workbenchSchema } from './workbenches.js';
 
 export async function createRunner({ dataDir = '.workbench', sourcesFile, env = process.env } = {}) {
@@ -108,6 +109,7 @@ function createWorkbenchMcp({ sources, store, baseUrl }) {
   registerTool(mcp, 'list_workbenches', 'List saved workbenches and their web addresses.', {}, async () => ({
     workbenches: (await store.list()).map(summary),
   }));
+  registerWorkbenchApp(mcp, { sources, store, summary });
   return mcp;
 }
 

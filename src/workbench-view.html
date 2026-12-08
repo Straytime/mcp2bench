@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MCP2bench</title>
+<style>
+  :root { color-scheme: light dark; font: 14px/1.45 system-ui, sans-serif; }
+  body { margin: 1rem; }
+  header, #filters { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.5rem 1rem; }
+  h1 { margin: 0; font-size: 1.2rem; }
+  #filters { margin: 0.8rem 0; }
+  select { max-width: min(19rem, 72vw); }
+  #records { max-height: 16rem; overflow: auto; margin: 0.8rem 0; border: 1px solid GrayText; border-radius: 0.4rem; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { padding: 0.45rem 0.6rem; text-align: left; overflow-wrap: anywhere; }
+  th { position: sticky; top: 0; background: Canvas; }
+  tr + tr { border-top: 1px solid color-mix(in srgb, GrayText 30%, transparent); }
+  tr:has(input:checked) { background: color-mix(in srgb, Highlight 20%, Canvas); }
+  textarea { box-sizing: border-box; display: block; width: 100%; margin: 0.3rem 0 0.6rem; }
+  a, output { overflow-wrap: anywhere; }
+  button, select, textarea { font: inherit; }
+</style>
+</head>
+<body>
+<main>
+  <section id="workbench" hidden>
+    <header><h1></h1><a id="standalone" target="_blank" rel="noopener noreferrer">独立网页</a></header>
+    <div id="filters"></div>
+    <div id="records" role="region" aria-label="工作台记录" tabindex="0">
+      <table><thead><tr></tr></thead><tbody></tbody></table>
+    </div>
+    <form id="ask" hidden>
+      <p>当前选区：<output id="selection">未选中记录</output></p>
+      <label for="question">关于这条记录的问题</label>
+      <textarea id="question" rows="2"></textarea>
+      <button type="submit" disabled>交给 Agent</button>
+    </form>
+  </section>
+  <p id="status" role="status">正在打开工作台…</p>
+</main>
+<!-- app script -->
+</body>
+</html>

@@ -156,6 +156,12 @@ Use JSON Pointer paths to extract arrays and fields. The runner uses the entire 
 
 ## Use a saved workbench
 
+### Ask about a row in Cursor
+
+In a local Cursor Agent conversation, ask MCP2bench to open a saved workbench with `open_workbench`. For the GitHub example, use `release-triage` as the workbench ID. Filter by repository or branch, select one build, enter “What step failed?”, and send it to the agent. The workbench adds the selected build reference and sends the question to the same conversation. The agent can use the configured GitHub MCP read tools to look up the failed jobs and steps. Asking about a row requires a stable `rowKey` in the saved definition.
+
+### Open the standalone page
+
 Open the saved address directly in a browser. In the GitHub example, filter by repository or branch, select a failed run, and choose **Create triage issue**. Open the result link on GitHub and verify that the issue body contains the selected build URL. If the result is uncertain, check GitHub before retrying.
 
 Reuse the same data directory, source configuration, and port after a restart. The same address opens the saved workbench and reads current data from its sources.
@@ -170,6 +176,6 @@ Reuse the same data directory, source configuration, and port after a restart. T
 
 ## Verification
 
-`npm test` checks preview, saving, filtering, row actions, and reopening after a restart through the public MCP and web interfaces.
+`npm test` checks preview, saving, filtering, row actions, and reopening after a restart through the public MCP and web interfaces. It also verifies that the embedded workbench sends the selected record and keeps the question and selection available if sending fails.
 
 Run `node --test test/openai-docs.live.js` to check the public OpenAI Docs MCP over the network. For desktop acceptance, use a local Cursor workspace to save a workbench and verify its live data at the standalone URL. For GitHub write-back acceptance, use an authorized test repository and check the resulting issue on GitHub. Restart the runner and use the same workbench address to repeat the check on another build.

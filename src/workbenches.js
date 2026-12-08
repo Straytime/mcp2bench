@@ -90,9 +90,10 @@ async function readRecords(query, sources) {
 
 export async function readTable(workbench, sources) {
   const { id, title, query, queries, rowKey, columns, filters } = workbench;
-  const records = (await Promise.all((queries ?? [query]).map(item => readRecords(item, sources)))).flat();
+  const records = (await Promise.all((queries ?? [query]).map(async item =>
+    (await readRecords(item, sources)).map(record => ({ record, source: item.source }))))).flat();
   const keys = new Set();
-  const rows = records.map((record, index) => {
+  const rows = records.map(({ record, source }, index) => {
     const keyValue = rowKey === undefined ? index : readPointer(record, rowKey);
     if ((typeof keyValue !== 'string' && typeof keyValue !== 'number') || keyValue === '') {
       throw new Error(`Record ${index + 1} needs a string or number at rowKey "${rowKey}".`);
@@ -100,7 +101,7 @@ export async function readTable(workbench, sources) {
     const key = String(keyValue);
     if (keys.has(key)) throw new Error(`Duplicate row key "${key}". Choose a unique rowKey.`);
     keys.add(key);
-    return { key, record, cells: columns.map(({ path }) => readPointer(record, path) ?? null) };
+    return { key, record, source, cells: columns.map(({ path }) => readPointer(record, path) ?? null) };
   });
   const actions = workbench.actions?.map(({ id, label }) => ({ id, label }));
   return { id, title, columns, rows, ...(filters?.length && { filters }), ...(actions?.length && { actions }) };
