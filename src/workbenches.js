@@ -34,15 +34,28 @@ const actionSchema = z.strictObject({
 export const workbenchSchema = z.strictObject({
   id: identifier,
   title: z.string().trim().min(1),
-  query: querySchema,
-  rowKey: pointer.optional().describe('Path to a unique stable string or number on each record.'),
+  query: querySchema.optional().describe('A single read query. Use either query or queries.'),
+  queries: z.array(querySchema).min(1).optional()
+    .describe('Read queries whose records are combined in one table, in declaration order. Use either query or queries.'),
+  rowKey: pointer.optional().describe('Path to a stable string or number that is unique across all records.'),
   columns: z.array(z.strictObject({
     label: z.string().trim().min(1),
     path: pointer,
     type: z.enum(['text', 'link']).optional().describe('Text by default; link renders a web address.'),
   })).min(1),
+  filters: z.array(z.strictObject({
+    id: identifier.describe('Unique URL parameter name for this filter.'),
+    label: z.string().trim().min(1),
+    path: pointer.describe('Path to a string field on each record.'),
+  })).optional().describe('Dropdown filters populated with the current records, such as repository or branch.'),
   actions: z.array(actionSchema).optional().describe('Row actions shown on the saved workbench. Requires a stable rowKey.'),
-}).superRefine(({ actions, rowKey }, context) => {
+}).superRefine(({ actions, filters, queries, query, rowKey }, context) => {
+  if (Boolean(query) === Boolean(queries)) {
+    context.addIssue({ code: 'custom', path: ['queries'], message: 'Provide either query or queries.' });
+  }
+  if (filters && new Set(filters.map(filter => filter.id)).size !== filters.length) {
+    context.addIssue({ code: 'custom', path: ['filters'], message: 'Filters must have unique ids.' });
+  }
   if (!actions?.length) return;
   if (rowKey === undefined) {
     context.addIssue({ code: 'custom', path: ['rowKey'], message: 'Actions require a stable rowKey.' });
@@ -62,8 +75,7 @@ export function readPointer(value, path) {
   }, value);
 }
 
-export async function readTable(workbench, sources) {
-  const { id, title, query, rowKey, columns } = workbench;
+async function readRecords(query, sources) {
   const result = await sources.read(query);
   const records = readPointer(result, query.resultPath ?? '');
   if (!Array.isArray(records)) {
@@ -71,12 +83,16 @@ export async function readTable(workbench, sources) {
   }
 
   const augmentedRecords = query.rowFields ? records.map(record => ({ ...record, ...query.rowFields })) : records;
-  const matchingRecords = query.where
+  return query.where
     ? augmentedRecords.filter(record => readPointer(record, query.where.path) === query.where.equals)
     : augmentedRecords;
+}
 
+export async function readTable(workbench, sources) {
+  const { id, title, query, queries, rowKey, columns, filters } = workbench;
+  const records = (await Promise.all((queries ?? [query]).map(item => readRecords(item, sources)))).flat();
   const keys = new Set();
-  const rows = matchingRecords.map((record, index) => {
+  const rows = records.map((record, index) => {
     const keyValue = rowKey === undefined ? index : readPointer(record, rowKey);
     if ((typeof keyValue !== 'string' && typeof keyValue !== 'number') || keyValue === '') {
       throw new Error(`Record ${index + 1} needs a string or number at rowKey "${rowKey}".`);
@@ -87,7 +103,7 @@ export async function readTable(workbench, sources) {
     return { key, record, cells: columns.map(({ path }) => readPointer(record, path) ?? null) };
   });
   const actions = workbench.actions?.map(({ id, label }) => ({ id, label }));
-  return { id, title, columns, rows, ...(actions?.length && { actions }) };
+  return { id, title, columns, rows, ...(filters?.length && { filters }), ...(actions?.length && { actions }) };
 }
 
 export async function previewWorkbench(workbench, sources) {
@@ -95,6 +111,11 @@ export async function previewWorkbench(workbench, sources) {
   for (const column of table.columns) {
     if (table.rows.length && table.rows.every(row => readPointer(row.record, column.path) === undefined)) {
       throw new Error(`Column "${column.label}" has no field at path "${column.path}".`);
+    }
+  }
+  for (const { label, path } of table.filters ?? []) {
+    if (table.rows.length && table.rows.every(row => typeof readPointer(row.record, path) !== 'string')) {
+      throw new Error(`Filter "${label}" has no text field at path "${path}".`);
     }
   }
   for (const action of workbench.actions ?? []) {

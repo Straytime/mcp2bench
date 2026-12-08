@@ -69,7 +69,7 @@ export async function createRunner({ dataDir = '.workbench', sourcesFile, env = 
       if (request.method === 'GET' && match && identifier.safeParse(match[1]).success) {
         const workbench = await store.get(match[1]);
         if (workbench) {
-          sendPage(response, 200, tablePage(await readTable(workbench, sources)));
+          sendPage(response, 200, tablePage(await readTable(workbench, sources), searchParams));
           return;
         }
       }

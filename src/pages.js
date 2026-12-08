@@ -1,4 +1,4 @@
-import { webUrl } from './workbenches.js';
+import { readPointer, webUrl } from './workbenches.js';
 
 const escapedCharacters = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
 
@@ -13,17 +13,37 @@ export function homePage(workbenches) {
   return page('MCP2bench', body);
 }
 
-export function tablePage({ id, title, columns, rows, actions = [] }) {
+export function tablePage({ id, title, columns, rows, actions = [], filters = [] }, searchParams) {
+  const controls = filters.map(({ id, label, path }) => {
+    const selected = searchParams.get(id) ?? '';
+    const values = new Set([selected, ...rows.map(({ record }) => readPointer(record, path))]);
+    const options = [...values].filter(value => typeof value === 'string' && value).sort();
+    return { id, label, path, selected, options };
+  });
+  const visibleRows = rows.filter(({ record }) => controls.every(({ path, selected }) =>
+    selected === '' || readPointer(record, path) === selected));
   const headings = columns.map(({ label }) => `<th scope="col">${escapeHtml(label)}</th>`).join('');
   const actionHeading = actions.length ? '<th scope="col">操作</th>' : '';
   const columnCount = columns.length + (actions.length ? 1 : 0);
-  const body = rows.length
-    ? rows.map(({ key, cells }) => {
+  const body = visibleRows.length
+    ? visibleRows.map(({ key, cells }) => {
         const data = cells.map((value, index) => `<td>${cell(value, columns[index])}</td>`).join('');
         return `<tr>${data}${actions.length ? actionCell(id, key, actions) : ''}</tr>`;
       }).join('')
     : `<tr><td colspan="${columnCount}">暂无记录</td></tr>`;
-  return page(title, `<div class="table-scroll"><table><thead><tr>${headings}${actionHeading}</tr></thead><tbody>${body}</tbody></table></div>`, true);
+  const form = controls.length ? filterForm(controls) : '';
+  return page(title, `${form}<div class="table-scroll"><table><thead><tr>${headings}${actionHeading}</tr></thead><tbody>${body}</tbody></table></div>`, true);
+}
+
+function filterForm(controls) {
+  const fields = controls.map(({ id, label, selected, options }) => {
+    const values = options.map(value => {
+      const escaped = escapeHtml(value);
+      return `<option value="${escaped}"${value === selected ? ' selected' : ''}>${escaped}</option>`;
+    }).join('');
+    return `<label>${escapeHtml(label)} <select name="${escapeHtml(id)}"><option value="">全部</option>${values}</select></label>`;
+  }).join('');
+  return `<form method="get" class="filters">${fields}<button type="submit">筛选</button></form>`;
 }
 
 function actionCell(workbenchId, key, actions) {
@@ -76,6 +96,8 @@ function page(title, body, showHome = false) {
   h1 { font-size: clamp(1.7rem, 4vw, 2.35rem); }
   a { color: #176041; text-underline-offset: 0.2em; }
   li { margin-block: 0.6rem; }
+  .filters { display: flex; flex-wrap: wrap; align-items: end; gap: 0.75rem; margin-bottom: 1rem; }
+  .filters select { font: inherit; max-width: 100%; padding: 0.25rem 0.5rem; }
   .table-scroll { overflow-x: auto; border: 1px solid #dce2da; border-radius: 0.65rem; background: #fff; }
   table { width: 100%; border-collapse: collapse; }
   th, td { padding: 0.8rem 1rem; border-bottom: 1px solid #e5e9e3; text-align: left; vertical-align: top; }
