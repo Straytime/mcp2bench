@@ -1,0 +1,66 @@
+import { once } from 'node:events';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
+import { createRunner } from '../src/server.js';
+
+async function listen(t, server, port = 0) {
+  server.listen(port, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => stop(server));
+  return `http://127.0.0.1:${server.address().port}`;
+}
+
+export async function stop(server) {
+  if (server.listening) {
+    await new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+  }
+}
+
+export async function fixtureDirectory(t) {
+  const directory = await mkdtemp(join(tmpdir(), 'mcp2bench-test-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  return directory;
+}
+
+export async function startRunner(t, { dataDir, sources, env = {}, port } = {}) {
+  dataDir ??= await fixtureDirectory(t);
+  const sourcesFile = join(dataDir, 'sources.json');
+  await writeFile(sourcesFile, JSON.stringify(sources ?? {}));
+
+  const server = await createRunner({ dataDir, sourcesFile, env });
+  const url = await listen(t, server, port);
+  const client = new Client({ name: 'test-host', version: '1.0.0' });
+  await client.connect(new StreamableHTTPClientTransport(new URL('/mcp', url)));
+  t.after(() => client.close());
+  return { client, url, server, dataDir };
+}
+
+export async function startSource(t, registerTools, { token } = {}) {
+  const server = createServer(async (request, response) => {
+    if (request.method !== 'POST') {
+      response.writeHead(405).end();
+      return;
+    }
+    if (token && request.headers.authorization !== `Bearer ${token}`) {
+      response.writeHead(401).end();
+      return;
+    }
+    const mcp = new McpServer({ name: 'test-source', version: '1.0.0' });
+    registerTools(mcp);
+    const transport = new StreamableHTTPServerTransport({ enableJsonResponse: true });
+    response.on('close', () => void mcp.close());
+    await mcp.connect(transport);
+    await transport.handleRequest(request, response);
+  });
+  return new URL('/mcp', await listen(t, server)).href;
+}
+
+export function call(client, name, args) {
+  return client.callTool({ name, arguments: args });
+}

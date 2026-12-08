@@ -1,0 +1,107 @@
+import { createServer } from 'node:http';
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
+import { z } from 'zod';
+import { homePage, messagePage, tablePage } from './pages.js';
+import { createSources } from './sources.js';
+import { createWorkbenchStore, identifier, previewWorkbench, readTable, workbenchSchema } from './workbenches.js';
+
+export async function createRunner({ dataDir = '.workbench', sourcesFile, env = process.env } = {}) {
+  const sources = await createSources(sourcesFile, env);
+  const store = createWorkbenchStore(dataDir);
+
+  return createServer(async (request, response) => {
+    const port = request.socket.localPort;
+    const host = request.headers.host;
+    const origin = request.headers.origin;
+    const loopbackHosts = ['127.0.0.1', 'localhost'].map(name => port === 80 ? name : name + ':' + port);
+    if (!loopbackHosts.includes(host) || (origin && !loopbackHosts.some(name => origin === 'http://' + name))) {
+      response.writeHead(403).end('This runner accepts local requests only.');
+      return;
+    }
+
+    const baseUrl = 'http://127.0.0.1' + (port === 80 ? '' : ':' + port);
+    const { pathname } = new URL(request.url, baseUrl);
+    if (pathname === '/mcp') {
+      if (request.method !== 'POST') {
+        response.writeHead(405, { allow: 'POST' }).end();
+        return;
+      }
+
+      const mcp = createWorkbenchMcp({ sources, store, baseUrl });
+      const transport = new StreamableHTTPServerTransport({ enableJsonResponse: true });
+      response.on('close', () => void mcp.close());
+      await mcp.connect(transport);
+      await transport.handleRequest(request, response);
+      return;
+    }
+
+    try {
+      if (request.method === 'GET' && pathname === '/') {
+        sendPage(response, 200, homePage(await store.list()));
+        return;
+      }
+
+      const match = pathname.match(/^\/workbenches\/([^/]+)$/);
+      if (request.method === 'GET' && match && identifier.safeParse(match[1]).success) {
+        const workbench = await store.get(match[1]);
+        if (workbench) {
+          sendPage(response, 200, tablePage(await readTable(workbench, sources)));
+          return;
+        }
+      }
+
+      sendPage(response, 404, messagePage('找不到工作台', '可以从首页打开已保存的工作台。'));
+    } catch (error) {
+      sendPage(response, 502, messagePage('工作台暂时无法加载', error.message));
+    }
+  });
+}
+
+function createWorkbenchMcp({ sources, store, baseUrl }) {
+  const mcp = new McpServer({ name: 'mcp2bench', version: '0.1.0' }, {
+    instructions: 'To build a workbench, list external tools, preview a source read, map the returned records into columns, preview the draft, then save and share its web address.',
+  });
+  const summary = ({ id, title }) => ({ id, title, url: `${baseUrl}/workbenches/${id}` });
+
+  registerTool(mcp, 'list_source_tools', 'List configured external MCP sources and their advertised tools or connection errors.', {}, async () => ({
+    sources: await sources.list(),
+  }));
+  registerTool(mcp, 'preview_source_tool', 'Call an advertised read-only external tool and inspect the result for field mapping.', {
+    source: z.string(),
+    tool: z.string(),
+    args: z.record(z.string(), z.unknown()).optional(),
+  }, async inputs => ({ value: await sources.read(inputs) }));
+  registerTool(mcp, 'preview_workbench_draft', 'Render a draft table from live read-only queries without saving it.', {
+    workbench: workbenchSchema,
+  }, async ({ workbench }) => previewWorkbench(workbench, sources));
+  registerTool(mcp, 'save_workbench', 'Validate a table with live reads, save it under its stable id, and return its web address.', {
+    workbench: workbenchSchema,
+  }, async ({ workbench }) => {
+    await previewWorkbench(workbench, sources);
+    await store.save(workbench);
+    return summary(workbench);
+  }, { readOnlyHint: false });
+  registerTool(mcp, 'list_workbenches', 'List saved workbenches and their web addresses.', {}, async () => ({
+    workbenches: (await store.list()).map(summary),
+  }));
+  return mcp;
+}
+
+function registerTool(mcp, name, description, inputSchema, run, annotations = { readOnlyHint: true }) {
+  mcp.registerTool(name, { description, inputSchema, annotations }, async inputs => {
+    try {
+      const value = await run(inputs);
+      return { structuredContent: value, content: [{ type: 'text', text: JSON.stringify(value) }] };
+    } catch (error) {
+      return { isError: true, content: [{ type: 'text', text: error.message }] };
+    }
+  });
+}
+
+function sendPage(response, status, content) {
+  response.writeHead(status, {
+    'cache-control': 'no-store',
+    'content-type': 'text/html; charset=utf-8',
+  }).end(content);
+}
