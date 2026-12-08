@@ -17,3 +17,15 @@ Cursor 的 MCP Apps 握手未公布 `message` 或 `updateModelContext`。实测 
 3. 点击工具取图的确认按钮。用 `App.callServerTool` 把选中的 PNG 字节交给临时 MCP 服务，工具返回随机引用。用 `App.sendMessage` 把引用和读取提示发到原对话。让 Agent 用引用调用读取工具，工具结果只返回原 PNG 的 `image` 内容块。展开工具卡片，核对原对话中的调用和回复，再与预览里的标记比较。
 
 对应工单 [#11](https://github.com/Straytime/mcp2bench/issues/11)。接口见 [MCP Apps 消息](https://apps.extensions.modelcontextprotocol.io/api/interfaces/app.McpUiMessageRequest.html) 和 [MCP Apps 模型上下文](https://apps.extensions.modelcontextprotocol.io/api/interfaces/app.McpUiUpdateModelContextRequest.html)。
+
+## 已保存工作台验收
+
+2026-12-08，在 Cursor 3.30.14 的同一个 Grok 4.7 High Fast 对话里，用 `open_workbench` 打开本机合成数据工作台 `region-fixture`，再从同一张工作台提交三次。
+
+| 提交 | 实际结果 |
+| --- | --- |
+| 纯文字 | Agent 回复 `TEXT-OK-387`，工作台显示已交给当前对话。 |
+| 字段和注释 | 点选 `canary-24` 这一行的「分支」。Agent 回复 `分支 canary canary-24`。 |
+| 框选截图和注释 | 裁剪跨过校验码和状态两列，只包含中间一行校验码及右侧部分中文。Agent 使用消息中的同一个引用读取 `159 × 21` 像素 PNG，回复 `HFK6W4 right`，与确认预览一致。工作台显示裁剪图引用已交给当前对话。 |
+
+Cursor 对话显示注释、裁剪图引用以及取图工具卡。工具结果用一块 `image/png` 内容把图片交给 Agent。对应工单 [#14](https://github.com/Straytime/mcp2bench/issues/14)。
