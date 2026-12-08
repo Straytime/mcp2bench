@@ -1,0 +1,173 @@
+# MCP2bench
+
+[English](README.md)
+
+MCP2bench 把 MCP 工具组织成可在浏览器里反复打开和操作的本机工作台。在 Agent 中交代需求，预览真实数据，再保存为独立地址。运行器在线时，即使结束对话，也能从网页读取当前数据和执行行操作。
+
+## 启动并接入宿主
+
+需要 Node.js 22 或更新版本。在项目目录安装依赖并启动运行器。
+
+```sh
+npm ci
+npm start
+```
+
+[打开本机首页](http://127.0.0.1:4321/)查看已保存的工作台。首次启动时列表为空。
+
+Agent 通过 Streamable HTTP 接入 `http://127.0.0.1:4321/mcp`。运行器用自己的连接调用外部 MCP 工具。
+
+### Cursor
+
+打开用来发起 Agent 对话的本地项目，把 `mcp2bench` 条目加入项目 `.cursor/mcp.json` 的 `mcpServers`，然后在 **Customize → MCPs** 启用该项目服务器。
+
+```json
+{
+  "mcpServers": {
+    "mcp2bench": { "url": "http://127.0.0.1:4321/mcp" }
+  }
+}
+```
+
+### Codex
+
+注册运行器后重新加载 MCP 配置，或开启新对话。
+
+```sh
+codex mcp add mcp2bench --url http://127.0.0.1:4321/mcp
+```
+
+Agent 用 `list_source_tools` 找到运行器能调用的工具，用 `preview_source_tool` 查看真实返回，再调用 `preview_workbench_draft` 和 `save_workbench`。宿主提示确认时，允许这次保存。保存后的地址可以直接在浏览器打开，也可以用 `list_workbenches` 找回。
+
+## 试用只读查阅台
+
+在运行器项目目录的 `sources.local.json` 中加入公开的 OpenAI 文档 MCP，保留已有条目。连接配置变更后重启运行器。
+
+```json
+{
+  "openai-docs": { "url": "https://developers.openai.com/mcp" }
+}
+```
+
+给 Agent 一条使用公开文档源的搭台需求。
+
+> 用 MCP2bench 搭一张查阅台，显示与 MCP Streamable HTTP 相关的三条 OpenAI 文档，列出文档标题和原文链接。先预览，再保存并给我地址。
+
+这个公开连接无需令牌。工具名是 `search_openai_docs`，结果数组在 `/hits`，标题和链接分别取 `/hierarchy/lvl1` 和 `/url`。[详细查阅台示例](docs/openai-docs-workbench.md)
+
+## 搭建 GitHub 发布排查台
+
+创建有源仓库 Actions 读权限和目标仓库 Issues 写权限的 GitHub 令牌，将其放入启动运行器的环境变量 `GITHUB_MCP_TOKEN`。[GitHub 令牌设置](https://github.com/settings/personal-access-tokens)
+
+在 `sources.local.json` 中加入下面的连接，然后重启运行器。保留配置里的环境变量引用。通过 `write` 列表允许已保存工作台上的动作调用 `issue_write`。
+
+```json
+{
+  "github": {
+    "url": "https://api.githubcopilot.com/mcp/",
+    "headers": {
+      "Authorization": "Bearer ${GITHUB_MCP_TOKEN}",
+      "X-MCP-Toolsets": "actions,issues"
+    },
+    "write": ["issue_write"]
+  }
+}
+```
+
+用 `list_source_tools` 检查 `actions_list` 和 `issue_write`。运行器会提示缺少的环境变量，或指出授权出错的连接。工具未声明只读时，可以用可选的 `read` 列表补充已确认只读的工具名。[GitHub MCP Server](https://github.com/github/github-mcp-server)
+
+在请求中把 `YOUR-OWNER/YOUR-REPO` 换成你有写权限的目标仓库。
+
+> 用 MCP2bench 搭一张发布排查台，汇总 `openai/codex` 和 `microsoft/vscode` 各自最近 20 条失败构建，展示仓库、分支和原构建链接，按仓库或分支筛选。每行可以在 `YOUR-OWNER/YOUR-REPO` 创建排查单，正文带该行的原构建链接。先预览，再保存并给我地址。
+
+<details>
+<summary>查看工作台定义示例</summary>
+
+```json
+{
+  "workbench": {
+    "id": "release-triage",
+    "title": "发布排查台",
+    "queries": [
+      {
+        "source": "github",
+        "tool": "actions_list",
+        "args": {
+          "method": "list_workflow_runs",
+          "owner": "openai",
+          "repo": "codex",
+          "perPage": 20,
+          "workflow_runs_filter": { "status": "failure" }
+        },
+        "resultPath": "/workflow_runs",
+        "rowFields": { "repository": "openai/codex" }
+      },
+      {
+        "source": "github",
+        "tool": "actions_list",
+        "args": {
+          "method": "list_workflow_runs",
+          "owner": "microsoft",
+          "repo": "vscode",
+          "perPage": 20,
+          "workflow_runs_filter": { "status": "failure" }
+        },
+        "resultPath": "/workflow_runs",
+        "rowFields": { "repository": "microsoft/vscode" }
+      }
+    ],
+    "rowKey": "/html_url",
+    "columns": [
+      { "label": "仓库", "path": "/repository" },
+      { "label": "分支", "path": "/head_branch" },
+      { "label": "原构建", "path": "/html_url", "type": "link" }
+    ],
+    "filters": [
+      { "id": "repository", "label": "仓库", "path": "/repository" },
+      { "id": "branch", "label": "分支", "path": "/head_branch" }
+    ],
+    "actions": [
+      {
+        "id": "create-issue",
+        "label": "创建排查单",
+        "source": "github",
+        "tool": "issue_write",
+        "args": {
+          "method": "create",
+          "owner": "YOUR-OWNER",
+          "repo": "YOUR-REPO",
+          "title": "跟进失败构建"
+        },
+        "rowArgs": { "body": "/html_url" },
+        "resultUrlPath": "/url"
+      }
+    ]
+  }
+}
+```
+
+`queries` 按声明顺序合并记录，单次查询用 `query`。`rowFields` 补上源工具省略的字段，例如仓库名。示例给 GitHub MCP 传入 `workflow_runs_filter.status: "failure"`。如果要查询已完成的构建再在运行器内筛选，使用 `status: "completed"` 和 `where: { "path": "/conclusion", "equals": "failure" }`。
+
+数组和字段路径采用 JSON Pointer。省略 `resultPath` 时使用工具的整个返回值。筛选选项来自当前记录的文本字段。动作的 `args` 提供固定值，`rowArgs` 从点击的记录取值。用原构建链接这类在整张表中稳定且唯一的字段作 `rowKey`。
+
+</details>
+
+## 使用已保存的工作台
+
+在浏览器直接打开保存的地址。以 GitHub 示例为例，按仓库或分支筛选后，选择一条失败构建并点击「创建排查单」。打开 GitHub 结果链接，核对 Issue 正文里的构建链接。如果结果不确定，先到 GitHub 核对再重试。
+
+用相同的数据目录、连接配置和端口重启运行器。原地址仍能打开已保存的工作台，并从数据源读取当前数据。
+
+## 本地设置
+
+| 环境变量 | 用途 |
+| --- | --- |
+| `WORKBENCH_DATA_DIR` | 保存工作台定义，默认 `.workbench/`。 |
+| `WORKBENCH_PORT` | 设置网页和 MCP 端口，默认 `4321`。 |
+| `WORKBENCH_SOURCES` | 指定连接配置文件，默认 `sources.local.json`。 |
+
+## 验收
+
+`npm test` 从公开的 MCP 和网页入口验证预览、保存、筛选、行操作和重启后重新打开。
+
+用 `node --test test/openai-docs.live.js` 联网验证公开的 OpenAI 文档 MCP。桌面验收使用 Cursor 的本地工作区，搭台保存后从独立地址核对实时数据。GitHub 写回使用已授权的测试仓库，并在 GitHub 核对生成的 Issue。重启后从原地址换一条构建再次核对写回。

@@ -1,5 +1,11 @@
 # MCP2bench
 
+## 运行与验收
+
+- 启动、MCP 接入和场景复现见 [README](README.md) 或 [中文版 README](README.zh-CN.md)。
+- 改动运行器、工作台或网页交互后运行 `npm test`。验证真实 MCP 时，按 [验收说明](README.md#verification) 补做对应的联网检查。
+- 桌面端验收使用 Cursor 的本地工作区。用 Agent 搭台，再从独立网页核对真实数据和动作结果。GitHub 写回使用已授权的测试仓库。
+
 ## Agent skills
 
 ### Issue tracker
