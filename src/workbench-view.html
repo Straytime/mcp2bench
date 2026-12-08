@@ -17,6 +17,16 @@
   th { position: sticky; top: 0; background: Canvas; }
   tr + tr { border-top: 1px solid color-mix(in srgb, GrayText 30%, transparent); }
   tr:has(input:checked) { background: color-mix(in srgb, Highlight 20%, Canvas); }
+  #annotation-controls { margin-top: 0.8rem; }
+  [data-annotation-mode="element"] :is([data-annotation-target], select, input[name="record"]) { cursor: crosshair; }
+  [data-annotation-mode="region"] #workbench-content { cursor: crosshair; touch-action: none; user-select: none; }
+  [data-annotation-mode="region"] #workbench-content :is(a, input, select) { cursor: inherit; }
+  #drag-outline { position: fixed; z-index: 1; pointer-events: none; box-sizing: border-box; border: 2px solid Highlight; background: color-mix(in srgb, Highlight 15%, transparent); }
+  #crop-preview { max-width: 100%; border: 1px solid GrayText; }
+  #crop-preview:not([hidden]) { display: block; margin-bottom: 0.6rem; }
+  [data-annotation-selected] { background-color: color-mix(in srgb, Highlight 20%, Canvas); }
+  [data-annotation-hover], [data-annotation-selected] { outline: 2px solid Highlight; outline-offset: -2px; }
+  a:is([data-annotation-hover], [data-annotation-selected]) { outline-offset: 2px; }
   textarea { box-sizing: border-box; display: block; width: 100%; margin: 0.3rem 0 0.6rem; }
   a, output { overflow-wrap: anywhere; }
   button, select, textarea { font: inherit; }
@@ -25,14 +35,27 @@
 <body>
 <main>
   <section id="workbench" hidden>
-    <header><h1></h1><a id="standalone" target="_blank" rel="noopener noreferrer">独立网页</a></header>
-    <div id="filters"></div>
-    <div id="records" role="region" aria-label="工作台记录" tabindex="0">
-      <table><thead><tr></tr></thead><tbody></tbody></table>
+    <div id="workbench-content">
+      <header><h1></h1><a id="standalone" target="_blank" rel="noopener noreferrer">独立网页</a></header>
+      <div id="filters"></div>
+      <div id="records" role="region" aria-label="工作台记录" tabindex="0">
+        <table><thead><tr></tr></thead><tbody></tbody></table>
+      </div>
     </div>
-    <form id="ask" hidden>
-      <p>当前选区：<output id="selection">未选中记录</output></p>
-      <label for="question">关于这条记录的问题</label>
+    <div id="drag-outline" hidden></div>
+    <div id="annotation-controls">
+      <button id="annotate-element" type="button" aria-pressed="false">点选元素</button>
+      <button id="annotate-region" type="button" aria-pressed="false">框选区域</button>
+      <button id="cancel-annotation" type="button" hidden>退出标注</button>
+      <span id="annotation-hint" hidden></span>
+    </div>
+    <form id="ask">
+      <p>
+        当前选区：<output id="selection">未选中记录</output>
+        <button id="clear-selection" type="button" hidden>取消选择</button>
+      </p>
+      <img id="crop-preview" alt="裁剪预览" hidden>
+      <label for="question">发给当前对话</label>
       <textarea id="question" rows="2"></textarea>
       <button type="submit" disabled>交给 Agent</button>
     </form>
