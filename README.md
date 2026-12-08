@@ -44,7 +44,7 @@ codex mcp add mcp2bench --url http://127.0.0.1:4321/mcp
 
 > 用 MCP2bench 搭一张发布排查台，汇总 `openai/codex` 和 `microsoft/vscode` 各自最近 20 条失败构建，展示仓库、分支和原构建链接，按仓库或分支筛选。每行可以在 `YOUR-OWNER/YOUR-REPO` 创建排查单，正文带该行的原构建链接。先预览，再保存并给我地址。
 
-Codex 用 `list_source_tools` 发现工具，用 `preview_source_tool` 查看真实结果，再调用 `preview_workbench_draft` 和 `save_workbench`。如 Codex 提示确认，允许保存这张工作台。保存会再次验证查询，返回独立网页地址。用 `list_workbenches` 可以找回地址。
+Codex 用 `list_source_tools` 发现工具，用 `preview_source_tool` 查看真实结果，再调用 `preview_workbench_draft` 和 `save_workbench`。如 Codex 提示确认，允许保存这张工作台。保存会再次验证查询和当前记录的操作参数，返回独立网页地址。用 `list_workbenches` 可以找回地址。
 
 <details>
 <summary>查看可用于预览和保存的示例定义</summary>

@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import { AjvJsonSchemaValidator } from '@modelcontextprotocol/sdk/validation/ajv';
 import { z } from 'zod';
 
 const sourceConfig = z.record(z.string(), z.strictObject({
@@ -64,7 +65,7 @@ export async function createSources(sourcesFile, env) {
       if (!match) throw new Error(`Tool "${tool}" was not advertised. Check the tool name and enabled toolsets.`);
       const enabled = access === 'read' ? match.readable : match.writable;
       if (!enabled) throw new Error(`Tool "${tool}" is not enabled for ${access} calls.`);
-      return run(client);
+      return run(client, match);
     });
   }
 
@@ -83,8 +84,9 @@ export async function createSources(sourcesFile, env) {
       return withTool({ source, tool }, 'read', async client =>
         unwrap(await client.callTool({ name: tool, arguments: args })));
     },
-    async checkWrite(action) {
-      await withTool(action, 'write', () => {});
+    writeArgsValidator(action) {
+      return withTool(action, 'write', (_, { inputSchema }) =>
+        new AjvJsonSchemaValidator().getValidator(inputSchema));
     },
     async write({ source, tool, args }) {
       return withTool({ source, tool }, 'write', async client => {

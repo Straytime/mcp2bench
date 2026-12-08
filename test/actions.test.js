@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { z } from 'zod';
-import { call, startRunner, startSource } from './helpers.js';
+import { actionTargets, call, postAction, startRunner, startSource } from './helpers.js';
 
 const workbench = {
   id: 'failed-builds',
@@ -46,14 +46,12 @@ async function startBuildWorkbench(t, { enableWrite = true, createIssue } = {}) 
   return { ...runner, writes, setBuilds: rows => { builds = rows; } };
 }
 
-function rowAction(page, rowKey) {
-  const html = page.matchAll(/<form method="post" action="([^"]+)">/g);
-  return Array.from(html, ([, target]) => target)
-    .find(target => new URL(target, 'http://127.0.0.1').searchParams.get('row') === rowKey);
+function rowAction(page, pageUrl, rowKey) {
+  return actionTargets(page, pageUrl).find(target => target.searchParams.get('row') === rowKey);
 }
 
 test('drafting and opening a workbench only reads, then the clicked row creates an issue in the configured repository', async t => {
-  const { client, url, writes, setBuilds } = await startBuildWorkbench(t);
+  const { client, writes, setBuilds } = await startBuildWorkbench(t);
 
   const preview = await call(client, 'preview_workbench_draft', { workbench });
   assert.deepEqual(preview.structuredContent?.actions, [{ id: 'create-issue', label: '创建排查单' }], preview.content[0].text);
@@ -62,7 +60,7 @@ test('drafting and opening a workbench only reads, then the clicked row creates 
   const page = await fetch(saved.url);
   const html = await page.text();
   assert.match(html, /创建排查单/);
-  const target = rowAction(html, '43');
+  const target = rowAction(html, saved.url, '43');
   assert.ok(target);
   assert.deepEqual(writes, []);
 
@@ -70,7 +68,7 @@ test('drafting and opening a workbench only reads, then the clicked row creates 
     { id: 43, url: 'https://builds.example/runs/43?updated=1' },
     { id: 42, url: 'https://builds.example/runs/42' },
   ]);
-  const clicked = await fetch(new URL(target, saved.url), { method: 'POST', headers: { Origin: url } });
+  const clicked = await postAction(target, saved.url);
   assert.equal(clicked.status, 200);
   assert.match(await clicked.text(), /href="https:\/\/github\.com\/support\/incident-log\/issues\/7"/);
   assert.deepEqual(writes, [{
@@ -103,10 +101,37 @@ test('a workbench action requires a stable row key and valid row bindings', asyn
   assert.deepEqual(writes, []);
 });
 
+test('invalid action arguments are rejected without replacing the saved workbench', async t => {
+  const { client, writes } = await startBuildWorkbench(t);
+  const saved = await call(client, 'save_workbench', { workbench });
+  assert.ok(saved.structuredContent?.url, saved.content[0].text);
+  const { url } = saved.structuredContent;
+
+  const invalid = {
+    ...workbench,
+    actions: [{
+      ...workbench.actions[0],
+      args: { owner: 'support', title: '构建失败' },
+    }],
+  };
+  for (const tool of ['preview_workbench_draft', 'save_workbench']) {
+    const result = await call(client, tool, { workbench: invalid });
+    assert.equal(result.isError, true);
+    assert.match(result.content[0].text, /创建排查单.*required property 'repo'/);
+  }
+  assert.deepEqual(writes, []);
+
+  const page = await (await fetch(url)).text();
+  const target = rowAction(page, url, '42');
+  const response = await postAction(target, url);
+  assert.equal(response.status, 200, await response.text());
+  assert.equal(writes[0].repo, 'incident-log');
+});
+
 test('only a same-origin POST can write, and a row that has disappeared cannot be submitted', async t => {
   const { client, url, writes, setBuilds } = await startBuildWorkbench(t);
   const { structuredContent: saved } = await call(client, 'save_workbench', { workbench });
-  const target = new URL(rowAction(await (await fetch(saved.url)).text(), '42'), saved.url);
+  const target = rowAction(await (await fetch(saved.url)).text(), saved.url, '42');
 
   const get = await fetch(target);
   assert.equal(get.status, 405);
@@ -117,7 +142,7 @@ test('only a same-origin POST can write, and a row that has disappeared cannot b
   assert.equal(crossOrigin.status, 403);
 
   setBuilds([{ id: 43, url: 'https://builds.example/runs/43' }]);
-  const stale = await fetch(target, { method: 'POST', headers: { Origin: url } });
+  const stale = await postAction(target, saved.url);
   assert.equal(stale.status, 409);
   assert.match(await stale.text(), /这条记录已经不在当前工作台/);
   assert.deepEqual(writes, []);
@@ -125,9 +150,9 @@ test('only a same-origin POST can write, and a row that has disappeared cannot b
 
 for (const { name, result, message } of [
   {
-    name: 'an explicit write failure displays the source error',
+    name: 'an explicit write failure displays the source error and asks the user to check before retrying',
     result: { isError: true, content: [{ type: 'text', text: 'Repository permission denied' }] },
-    message: /操作失败.*Repository permission denied/,
+    message: /操作失败.*请到源系统核对后再试.*Repository permission denied/,
   },
   {
     name: 'a write response without a usable result link asks the user to check the source',
@@ -136,10 +161,10 @@ for (const { name, result, message } of [
   },
 ]) {
   test(name, async t => {
-    const { client, url, writes } = await startBuildWorkbench(t, { createIssue: () => result });
+    const { client, writes } = await startBuildWorkbench(t, { createIssue: () => result });
     const { structuredContent: saved } = await call(client, 'save_workbench', { workbench });
-    const target = new URL(rowAction(await (await fetch(saved.url)).text(), '42'), saved.url);
-    const response = await fetch(target, { method: 'POST', headers: { Origin: url } });
+    const target = rowAction(await (await fetch(saved.url)).text(), saved.url, '42');
+    const response = await postAction(target, saved.url);
     assert.equal(response.status, 502);
     const html = await response.text();
     assert.match(html, message);

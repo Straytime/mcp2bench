@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { z } from 'zod';
-import { call, startRunner, startSource, stop } from './helpers.js';
+import { actionTargets, call, postAction, startRunner, startSource, stop } from './helpers.js';
 
 const runs = {
   'octo/portal': [
@@ -144,9 +144,10 @@ test('a filtered row writes its own build link before and after restarting at th
 });
 
 async function submitOnlyVisibleAction(page, url) {
-  const forms = [...page.matchAll(/<form method="post" action="([^"]+)"><button type="submit">创建排查单<\/button>/g)];
-  assert.equal(forms.length, 1);
-  const action = await fetch(new URL(forms[0][1], url), { method: 'POST', headers: { Origin: new URL(url).origin } });
+  assert.match(page, /<button type="submit">创建排查单<\/button>/);
+  const targets = actionTargets(page, url);
+  assert.equal(targets.length, 1);
+  const action = await postAction(targets[0], url);
   const content = await action.text();
   assert.equal(action.status, 200, content);
   return content;

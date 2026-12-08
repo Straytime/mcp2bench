@@ -64,3 +64,12 @@ export async function startSource(t, registerTools, { token } = {}) {
 export function call(client, name, args) {
   return client.callTool({ name, arguments: args });
 }
+
+export function actionTargets(page, pageUrl) {
+  const forms = page.matchAll(/<form method="post" action="([^"]+)">/g);
+  return Array.from(forms, ([, target]) => new URL(target, pageUrl));
+}
+
+export function postAction(target, pageUrl) {
+  return fetch(target, { method: 'POST', headers: { Origin: new URL(pageUrl).origin } });
+}

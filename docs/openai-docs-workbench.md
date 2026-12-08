@@ -1,6 +1,6 @@
 # 搭建 OpenAI 文档查阅台
 
-先启动 MCP2bench，再把运行器接入 Codex。[启动步骤](../README.md#启动)
+先启动 MCP2bench，再把运行器接入 Codex。[启动步骤](../README.md#启动并接入-codex)
 
 在 `sources.local.json` 的顶层加入下面的连接，保留已有条目，然后重启运行器。这个公开 MCP 无需令牌。[OpenAI Docs MCP](https://developers.openai.com/learn/docs-mcp)
 

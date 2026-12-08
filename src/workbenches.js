@@ -119,8 +119,13 @@ export async function previewWorkbench(workbench, sources) {
     }
   }
   for (const action of workbench.actions ?? []) {
-    await sources.checkWrite(action);
-    for (const { record } of table.rows) actionArgs(action, record);
+    const validateArgs = await sources.writeArgsValidator(action);
+    for (const { key, record } of table.rows) {
+      const validation = validateArgs(actionArgs(action, record));
+      if (!validation.valid) {
+        throw new Error(`Action "${action.label}" has invalid arguments for row "${key}". ${validation.errorMessage}`);
+      }
+    }
   }
   return { ...table, rows: table.rows.map(({ key, cells }) => ({ key, cells })) };
 }
@@ -147,8 +152,9 @@ function actionArgs(action, record) {
 }
 
 export function webUrl(value) {
-  const url = typeof value === 'string' ? URL.parse(value) : null;
-  return url && ['http:', 'https:'].includes(url.protocol) ? url.href : null;
+  if (typeof value !== 'string' || !URL.canParse(value)) return null;
+  const url = new URL(value);
+  return ['http:', 'https:'].includes(url.protocol) ? url.href : null;
 }
 
 export function createWorkbenchStore(dataDir) {

@@ -66,7 +66,7 @@ export function actionPage(workbench, action, result) {
       content = '<p>这条记录已经不在当前工作台中。请返回工作台查看最新记录。</p>';
       break;
     case 'failed':
-      content = `<p>操作失败。${escapeHtml(result.message)}</p>`;
+      content = `<p>操作失败。请到源系统核对后再试。</p><p>${escapeHtml(result.message)}</p>`;
       break;
   }
   return page(action.label, `${content}<p><a href="/workbenches/${workbench.id}">返回${escapeHtml(workbench.title)}</a></p>`, true);
