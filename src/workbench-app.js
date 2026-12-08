@@ -12,7 +12,7 @@ export function registerWorkbenchApp(mcp, { sources, store, summary }) {
     contents: [{ uri, mimeType: RESOURCE_MIME_TYPE, text: await (view ??= buildView()) }],
   }));
   registerAppTool(mcp, 'open_workbench', {
-    description: 'Open a saved workbench in the current conversation. When the user sends a question from the workbench, use its supplied row reference and the configured read-only MCP tools to investigate. Tell the user which details are unavailable if a source lacks access or detail.',
+    description: 'Open a saved workbench in the current conversation. The user can message the current conversation from the workbench. Use any supplied row reference and the configured read-only MCP tools to investigate questions. Tell the user which details are unavailable if a source lacks access or detail.',
     inputSchema: { id: identifier },
     annotations: { readOnlyHint: true },
     _meta: { ui: { resourceUri: uri } },

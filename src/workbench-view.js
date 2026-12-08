@@ -9,12 +9,14 @@ const heading = document.querySelector('thead tr');
 const body = document.querySelector('tbody');
 const form = document.querySelector('#ask');
 const question = document.querySelector('#question');
-const send = form.querySelector('button');
+const send = form.querySelector('button[type=submit]');
 const selection = document.querySelector('#selection');
+const clearSelection = document.querySelector('#clear-selection');
 const status = document.querySelector('#status');
 
 let table;
 let selected;
+let hasRowContext = false;
 let sending = false;
 let filters = [];
 
@@ -51,9 +53,9 @@ app.ontoolresult = result => {
     return select;
   });
   filterBar.replaceChildren(...filters.map(select => select.parentElement));
-  form.hidden = !table.canAsk;
+  selection.parentElement.hidden = !table.canAsk;
   view.hidden = false;
-  status.textContent = table.canAsk ? '' : '这张工作台需要设置稳定行键，才能选中记录提问。';
+  status.textContent = '';
   renderRows();
 };
 
@@ -102,7 +104,9 @@ function renderRows() {
 
 function showSelection() {
   selection.value = selected?.key ?? '未选中记录';
-  send.disabled = sending || !selected || !question.value.trim();
+  clearSelection.hidden = !selected;
+  clearSelection.disabled = sending;
+  send.disabled = sending || !question.value.trim();
 }
 
 function setSending(value) {
@@ -124,33 +128,51 @@ view.addEventListener('click', async event => {
   }
 });
 
+clearSelection.addEventListener('click', () => {
+  selected = undefined;
+  body.querySelector('input:checked').checked = false;
+  status.textContent = '';
+  showSelection();
+});
+
 question.addEventListener('input', showSelection);
 form.addEventListener('submit', async event => {
   event.preventDefault();
   if (send.disabled) return;
 
   const prompt = question.value;
-  const links = [...new Set(selected.links.filter(url => url && url !== selected.key))];
-  const reference = { workbench: table.id, rowKey: selected.key, source: selected.source, ...(links.length && { links }) };
-  const context = `工作台选区（记录引用）：${JSON.stringify(reference)}`;
   setSending(true);
-  status.textContent = '正在提交问题…';
+  status.textContent = '正在发送…';
   try {
-    // Cursor accepts ui/message even when its handshake does not advertise it.
-    let text = `${prompt}\n\n${context}`;
-    if (app.getHostCapabilities()?.updateModelContext) {
-      const update = await app.updateModelContext({ content: [{ type: 'text', text: context }] }).catch(() => null);
-      if (update && !update.isError) text = prompt;
+    let text = prompt;
+    if (selected) {
+      const links = [...new Set(selected.links.filter(url => url && url !== selected.key))];
+      const reference = { workbench: table.id, rowKey: selected.key, source: selected.source, ...(links.length && { links }) };
+      const context = `工作台选区（记录引用）：${JSON.stringify(reference)}`;
+      text = `${prompt}\n\n${context}`;
+      if (app.getHostCapabilities()?.updateModelContext) {
+        const update = await app.updateModelContext({ content: [{ type: 'text', text: context }] }).catch(() => null);
+        if (update && !update.isError) {
+          hasRowContext = true;
+          text = prompt;
+        }
+      }
+    } else if (hasRowContext) {
+      const update = await app.updateModelContext({ content: [] });
+      if (update.isError) throw new Error();
+      hasRowContext = false;
     }
+    // Cursor accepts ui/message even when its handshake does not advertise it.
     // A Cursor follow-up can run for over a minute before the host acknowledges it.
     const result = await app.sendMessage({ role: 'user', content: [{ type: 'text', text }] }, { timeout: 5 * 60_000 });
     if (result.isError) throw new Error();
     question.value = '';
-    status.textContent = '问题已交给当前对话。如果对话提示确认，请确认发送。';
+    status.textContent = '消息已交给当前对话。如果对话提示确认，请确认发送。';
   } catch (error) {
+    const draft = selected ? '文字和选区' : '文字';
     status.textContent = error.code === ErrorCode.RequestTimeout
-      ? '未收到发送确认。问题和选区已保留，重试前请先查看当前对话。'
-      : '问题发送失败。问题和选区已保留，可以重试。';
+      ? `未收到发送确认。${draft}已保留，重试前请先查看当前对话。`
+      : `消息发送失败。${draft}已保留，可以重试。`;
   } finally {
     setSending(false);
   }

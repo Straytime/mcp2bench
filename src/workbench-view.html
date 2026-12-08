@@ -30,9 +30,12 @@
     <div id="records" role="region" aria-label="工作台记录" tabindex="0">
       <table><thead><tr></tr></thead><tbody></tbody></table>
     </div>
-    <form id="ask" hidden>
-      <p>当前选区：<output id="selection">未选中记录</output></p>
-      <label for="question">关于这条记录的问题</label>
+    <form id="ask">
+      <p>
+        当前选区：<output id="selection">未选中记录</output>
+        <button id="clear-selection" type="button" hidden>取消选择</button>
+      </p>
+      <label for="question">发给当前对话</label>
       <textarea id="question" rows="2"></textarea>
       <button type="submit" disabled>交给 Agent</button>
     </form>
