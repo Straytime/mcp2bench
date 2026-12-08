@@ -5,8 +5,8 @@ import { call, startRunner, startSource } from './helpers.js';
 
 test('the MCP App opens an existing workbench with current rows and their stable identities', { timeout: 5000 }, async t => {
   let records = [
-    { id: 'build-a', repository: 'org/backend', branch: 'main', url: 'https://example.test/runs/1' },
-    { id: 'build-b', repository: 'org/frontend', branch: 'release', url: 'https://example.test/runs/2' },
+    { id: 'build-a', repository: 'org/backend', branch: 'main', url: 'https://example.test/runs/1', status: 'failed' },
+    { id: 'build-b', repository: 'org/frontend', branch: 'release', url: 'https://example.test/runs/2', status: 'failed' },
     { id: 'build-c', repository: 'org/other', branch: { note: 'Not a text filter value' }, url: 'https://example.test/runs/3' },
   ];
   const source = await startSource(t, mcp => {
@@ -89,6 +89,48 @@ test('the MCP App opens an existing workbench with current rows and their stable
     assert.equal(reference.source, 'github');
     assert.deepEqual(reference.links, ['https://example.test/runs/2']);
     assert.equal(Object.hasOwn(reference, 'rowKey'), false);
+  });
+
+  await t.test('filtering a workbench without row keys preserves the identity of whole rows and same-value cells', async t => {
+    const id = 'release-status';
+    const saved = await call(client, 'save_workbench', { workbench: {
+      id, title: workbench.title, query: workbench.query, filters: workbench.filters,
+      columns: [{ label: '仓库', path: '/repository' }, { label: '状态', path: '/status' }],
+    } });
+    assert.equal(saved.isError, undefined, saved.content[0].text);
+    const opened = await call(client, 'open_workbench', { id });
+    const host = await openView(t, resource.contents[0].text, opened);
+    const { document } = host;
+    const branch = document.querySelector('select');
+    const annotate = document.querySelector('#annotate-element');
+    const send = document.querySelector('button[type=submit]');
+
+    for (const value of ['main', 'release']) {
+      host.filter(branch, value);
+      assert.equal(document.querySelectorAll('tbody tr').length, 1);
+      annotate.click();
+      document.querySelector('tbody button').click();
+      send.click();
+      await new Promise(setImmediate);
+      document.querySelector('tbody tr').cells[2].click();
+      send.click();
+      await new Promise(setImmediate);
+      annotate.click();
+    }
+
+    const [mainRow, mainCell, releaseRow, releaseCell] = host.messages.map(elementReference);
+    assert.deepEqual([mainRow.rowPosition, mainCell.rowPosition, releaseRow.rowPosition, releaseCell.rowPosition], [2, 2, 1, 1]);
+    assert.deepEqual(mainRow.cells, [
+      { label: '仓库', path: '/repository', value: 'org/backend' },
+      { label: '状态', path: '/status', value: 'failed' },
+    ]);
+    assert.deepEqual(releaseRow.cells, [
+      { label: '仓库', path: '/repository', value: 'org/frontend' },
+      { label: '状态', path: '/status', value: 'failed' },
+    ]);
+    assert.deepEqual([mainCell.value, releaseCell.value], ['failed', 'failed']);
+    for (const reference of [mainRow, mainCell, releaseRow, releaseCell]) assert.equal(Object.hasOwn(reference, 'rowKey'), false);
+    for (const reference of [mainCell, releaseCell]) assert.equal(Object.hasOwn(reference, 'cells'), false);
   });
 
   await t.test('the user can preview and send different fields from the same row', async t => {
@@ -188,6 +230,28 @@ test('the MCP App opens an existing workbench with current rows and their stable
     assert.deepEqual([...document.querySelectorAll('tbody input')].map(radio => radio.getAttribute('aria-label')), ['选择 build-a']);
   });
 
+  await t.test('a keyboard change to the selected row can be shared as an element without a note', async t => {
+    const host = await openView(t, resource.contents[0].text, opened);
+    const { document } = host;
+    const send = document.querySelector('button[type=submit]');
+    const radio = document.querySelectorAll('tbody input')[1];
+    document.querySelector('#annotate-element').click();
+    radio.focus();
+    // JSDOM does not perform the native radio-group change for arrow keys.
+    radio.checked = true;
+    radio.dispatchEvent(new document.defaultView.Event('change', { bubbles: true }));
+
+    assert.equal(document.querySelector('#selection').value, '整行 · build-a');
+    assert.equal(document.querySelector('[data-annotation-selected]'), radio.closest('tr'));
+    assert.equal(send.disabled, false);
+    send.click();
+    await new Promise(setImmediate);
+    assert.deepEqual(elementReference(host.messages[0]), {
+      workbench: 'release-triage', type: 'row', name: 'build-a',
+      rowKey: 'build-a', source: 'github', links: ['https://example.test/runs/1'],
+    });
+  });
+
   await t.test('a rejected element send keeps the annotation and retries it verbatim with separate context', async t => {
     const host = await openView(t, resource.contents[0].text, opened, { updateModelContext: {} });
     const { document } = host;
@@ -207,6 +271,7 @@ test('the MCP App opens an existing workbench with current rows and their stable
     assert.equal(question.value, prompt);
     assert.equal(selection.value, '单元格 · 分支 · release');
     assert.equal(send.disabled, false);
+    assert.deepEqual(host.context, [], 'a manually sent host message can no longer inherit the rejected selection');
 
     host.messageResult = {};
     send.click();
@@ -215,7 +280,7 @@ test('the MCP App opens an existing workbench with current rows and their stable
       [{ type: 'text', text: prompt }],
       [{ type: 'text', text: prompt }],
     ]);
-    assert.deepEqual(host.messages.filter(({ method }) => method === 'ui/update-model-context').map(elementReference), [
+    assert.deepEqual(host.messages.filter(({ method, params }) => method === 'ui/update-model-context' && params.content.length).map(elementReference), [
       { workbench: 'release-triage', type: 'cell', name: '分支', value: 'release', column: { label: '分支', path: '/branch' },
         rowKey: 'build-b', source: 'github', links: ['https://example.test/runs/2'] },
       { workbench: 'release-triage', type: 'cell', name: '分支', value: 'release', column: { label: '分支', path: '/branch' },
@@ -372,7 +437,7 @@ test('the MCP App opens an existing workbench with current rows and their stable
     assert.match(status.textContent, /已交给当前对话/);
   });
 
-  await t.test('clearing the row sends text without the previous record context', async t => {
+  await t.test('clearing the row retries a failed context cleanup before sending text', async t => {
     const host = await openView(t, resource.contents[0].text, opened, { updateModelContext: {} });
     const question = host.document.querySelector('#question');
     const send = host.document.querySelector('button[type=submit]');
@@ -381,8 +446,11 @@ test('the MCP App opens an existing workbench with current rows and their stable
     assert.equal(send.disabled, true);
     host.type(question, '这个构建为什么失败？');
     host.messageResult = { isError: true };
+    host.clearContextResult = { isError: true };
     send.click();
     await new Promise(setImmediate);
+    assert.equal(host.messages.at(-1).method, 'ui/update-model-context');
+    assert.deepEqual(host.messages.at(-1).params.content, []);
     assert.match(host.context[0].text, /"rowKey":"build-b"/);
 
     const clear = host.document.querySelector('#clear-selection');
@@ -393,6 +461,7 @@ test('the MCP App opens an existing workbench with current rows and their stable
     const prompt = '  请看整张工作台。  ';
     host.type(question, prompt);
     host.messageResult = {};
+    host.clearContextResult = {};
     send.click();
     await new Promise(setImmediate);
     assert.deepEqual(host.messages.at(-1).params.content, [{ type: 'text', text: prompt }]);
@@ -400,7 +469,7 @@ test('the MCP App opens an existing workbench with current rows and their stable
   });
 
   await t.test('text remains available after rejection or an unanswered send', async t => {
-    const host = await openView(t, resource.contents[0].text, opened);
+    const host = await openView(t, resource.contents[0].text, opened, { updateModelContext: {} });
     const question = host.document.querySelector('#question');
     const send = host.document.querySelector('button[type=submit]');
     const status = host.document.querySelector('#status');
@@ -414,20 +483,22 @@ test('the MCP App opens an existing workbench with current rows and their stable
     assert.equal(question.value, prompt);
     assert.equal(send.disabled, false);
 
+    host.document.querySelector('tbody input').click();
     host.messageResult = null;
     send.click();
     assert.equal(send.disabled, true);
     assert.match(status.textContent, /正在发送/);
     await host.cancelled;
     await new Promise(setImmediate);
-    assert.match(status.textContent, /未收到发送确认.*重试前请先查看当前对话/);
+    assert.match(status.textContent, /未收到发送确认.*文字和选区已保留.*重试前请先查看当前对话/);
+    assert.match(host.context[0].text, /"rowKey":"build-b"/);
     assert.equal(question.value, prompt);
     assert.equal(send.disabled, false);
 
     host.messageResult = {};
     send.click();
     await new Promise(setImmediate);
-    assert.deepEqual(host.messages.map(({ params }) => params.content), [
+    assert.deepEqual(host.messages.filter(({ method }) => method === 'ui/message').map(({ params }) => params.content), [
       [{ type: 'text', text: prompt }],
       [{ type: 'text', text: prompt }],
       [{ type: 'text', text: prompt }],
@@ -482,7 +553,7 @@ async function openView(t, html, toolResult, hostCapabilities = {}, { capturePre
         let result = {};
         if (request.method === 'ui/message') result = host.messageResult;
         if (request.method === 'ui/update-model-context') {
-          result = message.params.content.length ? host.contextResult ?? {} : {};
+          result = (message.params.content.length ? host.contextResult : host.clearContextResult) ?? {};
           if (!result.isError) host.context = message.params.content;
         }
         if (result !== null) receive({ id: request.id, result });

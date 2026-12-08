@@ -86,8 +86,13 @@ function renderRows() {
     const rowCell = line.insertCell();
     hideOutsideAnnotation(rowCell);
     const reference = rowReference(row);
-    const rowName = reference.rowKey ?? `第 ${line.sectionRowIndex + 1} 行`;
-    registerTarget(rowCell, { type: 'row', name: rowName, ...reference }, line);
+    const rowName = reference.rowKey ?? `第 ${reference.rowPosition} 行（未筛选）`;
+    const values = row.cells.map(value => value !== null && typeof value === 'object' ? JSON.stringify(value) : String(value ?? ''));
+    const rowTarget = { type: 'row', name: rowName, ...reference };
+    if (!table.canAsk) {
+      rowTarget.cells = table.columns.map(({ label, path }, index) => ({ label, path, value: values[index] }));
+    }
+    registerTarget(rowCell, rowTarget, line);
     if (table.canAsk) {
       const radio = document.createElement('input');
       radio.type = 'radio';
@@ -95,6 +100,10 @@ function renderRows() {
       radio.setAttribute('aria-label', `选择 ${row.key}`);
       radio.checked = selected?.row === row;
       radio.addEventListener('change', () => {
+        if (annotationMode === 'element') {
+          selectElement(findTarget(radio));
+          return;
+        }
         const context = `工作台选区（记录引用）：${JSON.stringify({ workbench: table.id, ...reference })}`;
         selectDraft({ row, label: row.key, context });
       });
@@ -106,9 +115,8 @@ function renderRows() {
       button.setAttribute('aria-label', `选中${rowName}`);
       rowCell.append(button);
     }
-    row.cells.forEach((value, index) => {
+    values.forEach((label, index) => {
       const cell = line.insertCell();
-      const label = value !== null && typeof value === 'object' ? JSON.stringify(value) : String(value ?? '');
       const { label: name, path, type } = table.columns[index];
       const column = { label: name, path };
       registerTarget(cell, { type: 'cell', name, value: label, column, ...reference });
@@ -137,7 +145,9 @@ function renderRows() {
 function rowReference(row) {
   const rowKey = table.canAsk ? row.key : undefined;
   const links = [...new Set(row.links.filter(url => url && url !== rowKey))];
-  return { ...(rowKey && { rowKey }), source: row.source, ...(links.length && { links }) };
+  // Without a configured key, the runner supplies the zero-based position in the opened table.
+  const identity = table.canAsk ? { rowKey } : { rowPosition: Number(row.key) + 1 };
+  return { ...identity, source: row.source, ...(links.length && { links }) };
 }
 
 function hideOutsideAnnotation(cell) {
@@ -366,6 +376,12 @@ async function stageCrop(png) {
   return `工作台选区（裁剪图）：工作台 ${table.id}，图片引用 ${reference}。请调用 read_workbench_crop 并传入 reference 读取裁剪图，再根据图像回复。`;
 }
 
+async function clearSelectionContext() {
+  const result = await app.updateModelContext({ content: [] });
+  if (result.isError) throw new Error();
+  hasSelectionContext = false;
+}
+
 question.addEventListener('input', showSelection);
 form.addEventListener('submit', async event => {
   event.preventDefault();
@@ -374,6 +390,7 @@ form.addEventListener('submit', async event => {
   const prompt = question.value.trim() ? question.value : selected.shareText;
   const png = selected?.png;
   let preparingCrop = Boolean(png);
+  let stagedSelection = false;
   setSending(true);
   status.textContent = '正在发送…';
   try {
@@ -385,12 +402,9 @@ form.addEventListener('submit', async event => {
       : undefined;
     if (update && !update.isError) {
       hasSelectionContext = true;
+      stagedSelection = true;
     } else {
-      if (hasSelectionContext) {
-        const cleared = await app.updateModelContext({ content: [] });
-        if (cleared.isError) throw new Error();
-        hasSelectionContext = false;
-      }
+      if (hasSelectionContext) await clearSelectionContext();
       if (context) text = `${prompt}\n\n${context}`;
     }
     // Cursor accepts ui/message even when its handshake does not advertise it.
@@ -402,11 +416,13 @@ form.addEventListener('submit', async event => {
       ? '裁剪图引用已交给当前对话。Agent 可以读取预览中的图片。'
       : '消息已交给当前对话。如果对话提示确认，请确认发送。';
   } catch (error) {
+    const timedOut = error.code === ErrorCode.RequestTimeout;
+    if (stagedSelection && !timedOut) await clearSelectionContext().catch(() => {});
     const draft = selected ? '文字和选区' : '文字';
     if (preparingCrop) {
       status.textContent = '图片发送失败。文字和选区已保留，可以重试。';
     } else {
-      status.textContent = error.code === ErrorCode.RequestTimeout
+      status.textContent = timedOut
         ? `未收到发送确认。${draft}已保留，重试前请先查看当前对话。`
         : `消息发送失败。${draft}已保留，可以重试。`;
     }
