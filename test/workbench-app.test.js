@@ -44,6 +44,37 @@ test('the MCP App opens an existing workbench with current rows and their stable
   ]);
   assert.equal((await fetch(table.url)).status, 200);
 
+  await t.test('a workbench without a stable row key can send the original text', async t => {
+    const { rowKey, ...definition } = workbench;
+    const id = 'release-overview';
+    const saved = await call(client, 'save_workbench', { workbench: { ...definition, id } });
+    assert.equal(saved.isError, undefined, saved.content[0].text);
+    const opened = await call(client, 'open_workbench', { id });
+    assert.equal(opened.isError, undefined, opened.content[0].text);
+    const host = await openView(t, resource.contents[0].text, opened);
+    const question = host.document.querySelector('#question');
+    const send = host.document.querySelector('button[type=submit]');
+    const status = host.document.querySelector('#status');
+    assert.equal(question.closest('form').hidden, false);
+    assert.equal(host.document.querySelector('tbody input'), null);
+
+    host.type(question, '  \n ');
+    assert.equal(send.disabled, true);
+    send.click();
+    assert.equal(host.messages.length, 0);
+
+    const prompt = '  请看整张工作台。\n这周发布怎么样？  ';
+    host.type(question, prompt);
+    assert.equal(send.disabled, false);
+    send.click();
+    await new Promise(setImmediate);
+    assert.deepEqual(host.messages.map(({ method, params }) => ({ method, params })), [
+      { method: 'ui/message', params: { role: 'user', content: [{ type: 'text', text: prompt }] } },
+    ]);
+    assert.equal(question.value, '');
+    assert.match(status.textContent, /已交给当前对话/);
+  });
+
   await t.test('filtering and switching rows keeps questions bound to the chosen record, including after a send failure', async t => {
     const host = await openView(t, resource.contents[0].text, opened);
     const [branch, repository] = host.document.querySelectorAll('select');
@@ -91,6 +122,70 @@ test('the MCP App opens an existing workbench with current rows and their stable
     assert.match(status.textContent, /已交给当前对话/);
   });
 
+  await t.test('clearing the row sends text without the previous record context', async t => {
+    const host = await openView(t, resource.contents[0].text, opened, { updateModelContext: {} });
+    const question = host.document.querySelector('#question');
+    const send = host.document.querySelector('button[type=submit]');
+    const row = host.document.querySelector('tbody input');
+    row.click();
+    assert.equal(send.disabled, true);
+    host.type(question, '这个构建为什么失败？');
+    host.messageResult = { isError: true };
+    send.click();
+    await new Promise(setImmediate);
+    assert.match(host.context[0].text, /"rowKey":"build-b"/);
+
+    const clear = host.document.querySelector('#clear-selection');
+    assert.ok(clear, 'a selected record can be cleared');
+    clear.click();
+    assert.equal(row.checked, false);
+    assert.equal(host.document.querySelector('#selection').value, '未选中记录');
+    const prompt = '  请看整张工作台。  ';
+    host.type(question, prompt);
+    host.messageResult = {};
+    send.click();
+    await new Promise(setImmediate);
+    assert.deepEqual(host.messages.at(-1).params.content, [{ type: 'text', text: prompt }]);
+    assert.deepEqual(host.context, []);
+  });
+
+  await t.test('text remains available after rejection or an unanswered send', async t => {
+    const host = await openView(t, resource.contents[0].text, opened);
+    const question = host.document.querySelector('#question');
+    const send = host.document.querySelector('button[type=submit]');
+    const status = host.document.querySelector('#status');
+    const prompt = '  请总结发布情况。  ';
+
+    host.type(question, prompt);
+    host.messageResult = { isError: true };
+    send.click();
+    await new Promise(setImmediate);
+    assert.match(status.textContent, /发送失败/);
+    assert.equal(question.value, prompt);
+    assert.equal(send.disabled, false);
+
+    host.messageResult = null;
+    send.click();
+    assert.equal(send.disabled, true);
+    assert.match(status.textContent, /正在发送/);
+    await host.cancelled;
+    await new Promise(setImmediate);
+    assert.match(status.textContent, /未收到发送确认.*重试前请先查看当前对话/);
+    assert.equal(question.value, prompt);
+    assert.equal(send.disabled, false);
+
+    host.messageResult = {};
+    send.click();
+    await new Promise(setImmediate);
+    assert.deepEqual(host.messages.map(({ params }) => params.content), [
+      [{ type: 'text', text: prompt }],
+      [{ type: 'text', text: prompt }],
+      [{ type: 'text', text: prompt }],
+    ]);
+    assert.equal(question.value, '');
+    assert.match(status.textContent, /已交给当前对话/);
+  });
+
   await t.test('a host with separate context receives the original question verbatim', async t => {
     const host = await openView(t, resource.contents[0].text, opened, { updateModelContext: {} });
     host.document.querySelector('tbody input').click();
@@ -106,9 +201,11 @@ test('the MCP App opens an existing workbench with current rows and their stable
 
 async function openView(t, html, toolResult, hostCapabilities = {}) {
   const { promise: initialized, resolve } = Promise.withResolvers();
+  const { promise: cancelled, resolve: cancel } = Promise.withResolvers();
   let frame;
   const host = {
     messages: [],
+    cancelled,
     messageResult: {},
     postMessage(request) {
       if (request.method === 'ui/notifications/initialized') resolve();
@@ -116,9 +213,13 @@ async function openView(t, html, toolResult, hostCapabilities = {}) {
         receive({ id: request.id, result: { protocolVersion: '2026-01-26', hostInfo: { name: 'test', version: '1' }, hostCapabilities, hostContext: {} } });
       }
       if (['ui/update-model-context', 'ui/message'].includes(request.method)) {
-        host.messages.push(JSON.parse(JSON.stringify(request)));
-        receive({ id: request.id, result: request.method === 'ui/message' ? host.messageResult : {} });
+        const message = JSON.parse(JSON.stringify(request));
+        host.messages.push(message);
+        if (request.method === 'ui/update-model-context') host.context = message.params.content;
+        const result = request.method === 'ui/message' ? host.messageResult : {};
+        if (result !== null) receive({ id: request.id, result });
       }
+      if (request.method === 'notifications/cancelled') cancel();
     },
     filter(select, value) {
       select.value = value;
@@ -141,6 +242,9 @@ async function openView(t, html, toolResult, hostCapabilities = {}) {
       frame = window;
       Object.defineProperty(window, 'parent', { value: host });
       window.ResizeObserver = class { observe() {} };
+      const { setTimeout } = window;
+      window.setTimeout = (callback, delay, ...args) =>
+        setTimeout(callback, host.messageResult === null ? 0 : delay, ...args);
     },
   });
   t.after(() => dom.window.close());
