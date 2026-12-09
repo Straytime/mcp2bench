@@ -54,6 +54,8 @@ Approve the project’s `mcp2bench` extension launch in Copilot. Ask Copilot to 
 
 Ask Copilot to run `open_workbench` or open the saved URL in a browser. Keep that Copilot session open for live reads. If a saved workbench reports that its source is unavailable, resume that session with `copilot --resume=SESSION_ID` and check the connection in Copilot. To use a different session or account, preview and save with the new source. Use one Copilot session per `WORKBENCH_DATA_DIR` and set the same directory for the runner and Copilot if you override it. [Copilot CLI configuration and permissions](https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference)
 
+To allow a saved row action to add GitHub issue comments, start the runner with `WORKBENCH_COPILOT_WRITE=add_issue_comment npm start` and add `--add-github-mcp-tool=add_issue_comment` to the Copilot command above. Keep Copilot in Manual Approval mode to review the selected record and arguments there when you click its button in the standalone browser. Previewing, saving, and opening use live reads. If an action has no receipt, verify the result in GitHub before retrying. [Host MCP verification](docs/host-mcp-probe.md)
+
 ## Try a read-only workbench
 
 Add the public OpenAI Docs MCP to `sources.local.json` in the runner's project directory. Keep any existing entries and restart the runner after changing its source configuration.

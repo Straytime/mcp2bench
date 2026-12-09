@@ -4,7 +4,7 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import { AjvJsonSchemaValidator } from '@modelcontextprotocol/sdk/validation/ajv';
 import { CallToolResultSchema, ErrorCode, McpError } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
-import { createCopilotSources, sourceLabel } from './copilot.js';
+import { CopilotRejection, createCopilotSources, sourceLabel } from './copilot.js';
 
 const sourceConfig = z.record(z.string(), z.strictObject({
   url: z.url({ protocol: /^https?$/ }),
@@ -23,8 +23,11 @@ const noReplyMessages = [
 const writeResultSchema = CallToolResultSchema.transform(result =>
   result.isError ? { ...result, structuredContent: undefined } : result);
 
+const argsValidator = schema => new AjvJsonSchemaValidator().getValidator(schema);
+
 export async function createSources(sourcesFile, env, dataDir) {
   const copilot = createCopilotSources(dataDir);
+  const copilotSettings = { write: env.WORKBENCH_COPILOT_WRITE?.split(',').map(name => name.trim()) };
   const file = sourcesFile ?? 'sources.local.json';
   let settings;
   try {
@@ -68,8 +71,9 @@ export async function createSources(sourcesFile, env, dataDir) {
   async function withSource(source, run) {
     if (typeof source === 'string') return withDirectSource(source, run);
     try {
-      const tools = describeTools(await copilot.listTools(source));
-      return await run(params => copilot.callTool(source, params), tools);
+      const tools = describeTools(await copilot.listTools(source), copilotSettings);
+      return await run(async (params, schema = CallToolResultSchema) =>
+        schema.parse(await copilot.callTool(source, params)), tools);
     } catch (error) {
       throw new Error(`Source "${sourceLabel(source)}": ${error.message}`, { cause: error });
     }
@@ -102,16 +106,19 @@ export async function createSources(sourcesFile, env, dataDir) {
         unwrap(await callTool({ name: tool, arguments: args })) ?? null);
     },
     writeArgsValidator(action) {
-      return withTool(action, 'write', (_, { inputSchema }) =>
-        new AjvJsonSchemaValidator().getValidator(inputSchema));
+      return withTool(action, 'write', (_, { inputSchema }) => argsValidator(inputSchema));
     },
     async write({ source, tool, args }) {
-      return withTool({ source, tool }, 'write', async callTool => {
+      return withTool({ source, tool }, 'write', async (callTool, { inputSchema }) => {
+        const validation = argsValidator(inputSchema)(args);
+        if (!validation.valid) throw new Error(`Invalid action arguments. ${validation.errorMessage}`);
         let result;
         try {
           result = await callTool({ name: tool, arguments: args }, writeResultSchema);
         } catch (error) {
-          if (error instanceof McpError && !noReplyMessages.includes(error.message)) throw error;
+          if (error instanceof CopilotRejection || (error instanceof McpError && !noReplyMessages.includes(error.message))) {
+            throw error;
+          }
           return { status: 'no-reply' };
         }
         return { status: 'received', value: unwrap(result) };

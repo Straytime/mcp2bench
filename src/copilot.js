@@ -28,6 +28,8 @@ function reconnect(source) {
   return `Return to GitHub Copilot session ${source.session} and check its ${source.server} connection for ${source.account}. If you are using a different session or account, preview and save the workbench with the new source.`;
 }
 
+export class CopilotRejection extends Error {}
+
 export function createCopilotSources(dataDir) {
   async function call(operation, input = {}) {
     let socketPath;
@@ -46,7 +48,8 @@ export function createCopilotSources(dataDir) {
         }
       });
       connection.on('error', error => {
-        if (['ENOENT', 'ECONNREFUSED', 'ECONNRESET'].includes(error.code)) resolve();
+        if (error.code === 'ENOENT' || error.code === 'ECONNREFUSED'
+          || (error.code === 'ECONNRESET' && operation !== 'call')) resolve();
         else reject(error);
       });
       connection.end(JSON.stringify(input));
@@ -54,11 +57,18 @@ export function createCopilotSources(dataDir) {
   }
 
   async function requireSource(operation, source, input) {
-    const reply = await call(operation, { source, ...input });
-    if (!reply) throw new Error(reconnect(source));
+    let reply;
+    try {
+      reply = await call(operation, { source, ...input });
+    } catch (error) {
+      throw new Error(`${error.message} ${reconnect(source)}`, { cause: error });
+    }
+    if (!reply) throw new CopilotRejection(reconnect(source));
     if (reply.error) {
       const { message, code, data } = reply.error;
-      throw Object.assign(new Error(`${message} ${reconnect(source)}`), { code, data });
+      const denied = /\bpermission (?:was )?denied\b/i.test(message);
+      const ReplyError = reply.dispatched && !denied ? Error : CopilotRejection;
+      throw Object.assign(new ReplyError(`${message} ${reconnect(source)}`), { code, data });
     }
     return reply.value;
   }
@@ -85,12 +95,18 @@ export async function startCopilotBridge({ session, dataDir = '.workbench' }) {
 
   async function handle(operation, { source, name, args }) {
     const current = await currentSource();
-    if (operation === '/list') return current ? [current] : [];
+    if (operation === '/list') return { value: current ? [current] : [] };
     if (!current || Object.keys(current).some(key => current[key] !== source?.[key])) {
       throw new Error('The saved GitHub MCP connection is unavailable.');
     }
-    if (operation === '/tools') return (await mcp.listTools({ serverName })).tools;
-    if (operation === '/call') return mcp.callTool({ serverName, toolName: name, arguments: args });
+    if (operation === '/tools') return { value: (await mcp.listTools({ serverName })).tools };
+    if (operation === '/call') {
+      try {
+        return { value: await mcp.callTool({ serverName, toolName: name, arguments: args }) };
+      } catch (error) {
+        return { error: serializeError(error), dispatched: true };
+      }
+    }
     throw new Error('Unknown Copilot bridge operation.');
   }
 
@@ -105,12 +121,9 @@ export async function startCopilotBridge({ session, dataDir = '.workbench' }) {
         response.writeHead(405, { allow: 'POST' }).end();
         return;
       }
-      reply = { value: await handle(incoming.url, JSON.parse(await readBody(incoming))) };
+      reply = await handle(incoming.url, JSON.parse(await readBody(incoming)));
     } catch (error) {
-      const { code, data } = error;
-      const message = [error.message, data?.reason, data?.message].find(value => typeof value === 'string' && value)
-        ?? 'Copilot could not call the GitHub MCP connection.';
-      reply = { error: { message, code, data } };
+      reply = { error: serializeError(error) };
     }
     response.setHeader('content-type', 'application/json');
     response.end(JSON.stringify(reply));
@@ -129,6 +142,12 @@ export async function startCopilotBridge({ session, dataDir = '.workbench' }) {
     await close();
     throw error;
   }
+}
+
+function serializeError({ message, code, data }) {
+  const detail = [message, data?.reason, data?.message].find(value => typeof value === 'string' && value)
+    ?? 'Copilot could not call the GitHub MCP connection.';
+  return { message: detail, code, data };
 }
 
 async function readBody(stream) {

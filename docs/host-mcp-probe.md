@@ -14,7 +14,7 @@
 | 同一测试工具，宿主确认选择仅允许本次 | 宿主触发 MCP 权限回调，成功回执保留 `structuredContent` 和 `isError: false` |
 | 本地工具返回明确的 MCP 错误 | 直接调用保留 `isError: true` |
 
-后续可用 Copilot 的同一在线会话列出和调用外部工具。写入确认由 Copilot runtime 发起，宿主界面呈现并回传用户选择。此次确认使用本地测试工具，GitHub 只执行了读取。现有前台 Copilot 对话接入和真实写回留待后续验收。[Copilot SDK 会话 MCP 接口](https://github.com/github/copilot-sdk/blob/31cbab508382e821b782b10c3d20f5442ea8da00/nodejs/src/generated/rpc.ts#L75887-L75918)
+探针在 Copilot 的同一在线会话中列出和调用外部工具。写入确认由 Copilot runtime 发起，宿主界面呈现并回传用户选择。探针使用本地测试工具验证审批，并从 GitHub 读取私有记录。[Copilot SDK 会话 MCP 接口](https://github.com/github/copilot-sdk/blob/31cbab508382e821b782b10c3d20f5442ea8da00/nodejs/src/generated/rpc.ts#L75887-L75918)
 
 ### 复现私有读取
 
@@ -30,6 +30,19 @@ cp docs/probe-copilot-mcp.mjs "$probe_dir/"
 npm install --prefix "$probe_dir" @microsoft/copilot-sdk@2.0.10
 node "$probe_dir/probe-copilot-mcp.mjs" "$repository" "$issue" "$created_at"
 ```
+
+### 同一会话搭台与真实写回
+
+2026-12-09 在 macOS 使用 Copilot CLI 1.0.123、SDK 2.0.10、内置 `github-mcp-server` 和既有 GitHub CLI OAuth 登录验收。Copilot 扩展接入前台会话，运行器使用空的来源文件 `{}` 和 `WORKBENCH_COPILOT_WRITE=add_issue_comment`，GitHub 服务地址和凭据由宿主管理。工作台和行操作保存了同一个会话、服务器及账号引用。 [读取 #22](https://github.com/Straytime/mcp2bench/issues/22) · [写回 #23](https://github.com/Straytime/mcp2bench/issues/23)
+
+| 操作 | 脱敏结果 |
+| --- | --- |
+| Agent 发现来源、预览源数据和草稿、保存、打开 | Copilot 工具回执及 Chrome 独立网页显示私有测试仓库的 #2 和 #1。GitHub 核对两条记录的留言数均为 0 |
+| 在 Chrome 点击 #2 的留言按钮，在 Copilot 按 Esc 拒绝 | 审批框显示了已核对的仓库、`issue_number: 2` 和唯一测试留言正文。页面提示拒绝并指向原会话，两条记录的留言数仍为 0 |
+| 再次点击 #2，在 Copilot 选择仅本次允许 | 页面显示成功，并使用工具回执的 `/html_url` 提供结果链接。独立 GitHub 查询验证链接和正文完全一致，#2 新增一条留言，#1 的状态、留言数和更新时间均无变化 |
+| 发送后回执丢失 | 自动化测试模拟源系统已写入后断开，页面提示到源系统核对，仅发送了一次 |
+
+复现时按 README 的 Copilot CLI 步骤同时开放 `list_issues` 和 `add_issue_comment`，保持手动审批。在获准的私有测试仓库准备两条 Issue，先用 GitHub CLI 记录两条记录的留言数和更新时间。让 Agent 用 `list_issues` 搭台，把行的 `/number` 传给 `issue_number`，把 `/html_url` 设为结果链接。保存后在独立网页选择一行，在 Copilot 核对参数后审批，再用 GitHub CLI 核对两条记录。Copilot CLI 验收覆盖工具回执，网页交互在独立 Chrome 验证。 [启动方式](../README.zh-CN.md#github-copilot-cli)
 
 ## Cursor
 
