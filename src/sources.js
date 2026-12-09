@@ -4,6 +4,7 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import { AjvJsonSchemaValidator } from '@modelcontextprotocol/sdk/validation/ajv';
 import { CallToolResultSchema, ErrorCode, McpError } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
+import { createCopilotSources, sourceLabel } from './copilot.js';
 
 const sourceConfig = z.record(z.string(), z.strictObject({
   url: z.url({ protocol: /^https?$/ }),
@@ -22,7 +23,8 @@ const noReplyMessages = [
 const writeResultSchema = CallToolResultSchema.transform(result =>
   result.isError ? { ...result, structuredContent: undefined } : result);
 
-export async function createSources(sourcesFile, env) {
+export async function createSources(sourcesFile, env, dataDir) {
+  const copilot = createCopilotSources(dataDir);
   const file = sourcesFile ?? 'sources.local.json';
   let settings;
   try {
@@ -32,7 +34,7 @@ export async function createSources(sourcesFile, env) {
     settings = {};
   }
 
-  async function withSource(name, run) {
+  async function withDirectSource(name, run) {
     if (!Object.hasOwn(settings, name)) throw new Error(`Source "${name}" is not configured. Check the runner's source configuration file.`);
     const source = settings[name];
     const headers = Object.fromEntries(Object.entries(source.headers ?? {}).map(([key, value]) => [
@@ -47,14 +49,7 @@ export async function createSources(sourcesFile, env) {
     try {
       await client.connect(transport);
       const tools = await discover(client);
-      return await run(client, tools.map(tool => {
-        const writable = source.write?.includes(tool.name) === true;
-        return {
-          ...tool,
-          writable,
-          readable: !writable && (tool.annotations?.readOnlyHint === true || source.read?.includes(tool.name) === true),
-        };
-      }));
+      return await run((...params) => client.callTool(...params), describeTools(tools, source));
     } catch (error) {
       const detail = [401, 403].includes(error.code)
         ? `HTTP ${error.code}. Check the configured Authorization header, token validity, and repository or service access.`
@@ -70,19 +65,30 @@ export async function createSources(sourcesFile, env) {
     }
   }
 
+  async function withSource(source, run) {
+    if (typeof source === 'string') return withDirectSource(source, run);
+    try {
+      const tools = describeTools(await copilot.listTools(source));
+      return await run(params => copilot.callTool(source, params), tools);
+    } catch (error) {
+      throw new Error(`Source "${sourceLabel(source)}": ${error.message}`, { cause: error });
+    }
+  }
+
   function withTool({ source, tool }, access, run) {
-    return withSource(source, (client, tools) => {
+    return withSource(source, (callTool, tools) => {
       const match = tools.find(candidate => candidate.name === tool);
       if (!match) throw new Error(`Tool "${tool}" was not advertised. Check the tool name and enabled toolsets.`);
       const enabled = access === 'read' ? match.readable : match.writable;
       if (!enabled) throw new Error(`Tool "${tool}" is not enabled for ${access} calls.`);
-      return run(client, match);
+      return run(callTool, match);
     });
   }
 
   return {
     async list() {
-      return Promise.all(Object.keys(settings).map(async source => {
+      const references = [...Object.keys(settings), ...await copilot.list()];
+      return Promise.all(references.map(async source => {
         try {
           const tools = await withSource(source, (_, tools) => tools);
           return { source, tools };
@@ -92,18 +98,18 @@ export async function createSources(sourcesFile, env) {
       }));
     },
     async read({ source, tool, args = {} }) {
-      return withTool({ source, tool }, 'read', async client =>
-        unwrap(await client.callTool({ name: tool, arguments: args })) ?? null);
+      return withTool({ source, tool }, 'read', async callTool =>
+        unwrap(await callTool({ name: tool, arguments: args })) ?? null);
     },
     writeArgsValidator(action) {
       return withTool(action, 'write', (_, { inputSchema }) =>
         new AjvJsonSchemaValidator().getValidator(inputSchema));
     },
     async write({ source, tool, args }) {
-      return withTool({ source, tool }, 'write', async client => {
+      return withTool({ source, tool }, 'write', async callTool => {
         let result;
         try {
-          result = await client.callTool({ name: tool, arguments: args }, writeResultSchema);
+          result = await callTool({ name: tool, arguments: args }, writeResultSchema);
         } catch (error) {
           if (error instanceof McpError && !noReplyMessages.includes(error.message)) throw error;
           return { status: 'no-reply' };
@@ -112,6 +118,17 @@ export async function createSources(sourcesFile, env) {
       });
     },
   };
+}
+
+function describeTools(tools, source = {}) {
+  return tools.map(tool => {
+    const writable = source.write?.includes(tool.name) === true;
+    return {
+      ...tool,
+      writable,
+      readable: !writable && (tool.annotations?.readOnlyHint === true || source.read?.includes(tool.name) === true),
+    };
+  });
 }
 
 async function discover(client) {

@@ -2,7 +2,7 @@
 
 [Read in Simplified Chinese](README.zh-CN.md)
 
-MCP2bench turns MCP tools into local workbenches you can open and use in a browser. Describe a workflow to an agent, preview a table with live data, and save it at a reusable address. Once saved, the workbench can read current data and run row actions as long as the runner is online.
+MCP2bench turns MCP tools into local workbenches you can open and use in a browser. Describe a workflow to an agent, preview a table with live data, and save it at a reusable address. Keep the runner online to read current data and run row actions. A workbench that uses a host connection also needs its original host session online.
 
 ## Start the runner
 
@@ -17,7 +17,7 @@ npm start
 
 ## Connect an agent
 
-The agent connects to MCP2bench at `http://127.0.0.1:4321/mcp` over Streamable HTTP. The runner uses its own connections to call external MCP tools.
+The agent connects to MCP2bench at `http://127.0.0.1:4321/mcp` over Streamable HTTP. The runner can call external MCP tools through a direct connection or an online host session.
 
 ### Cursor
 
@@ -40,6 +40,19 @@ codex mcp add mcp2bench --url http://127.0.0.1:4321/mcp
 ```
 
 The agent uses `list_source_tools` to find the runner's connected tools and `preview_source_tool` to inspect live results. It then calls `preview_workbench_draft` and `save_workbench`. Approve the save if the agent host prompts you. The saved address opens directly in a browser. Use `list_workbenches` to find it again.
+
+### GitHub Copilot CLI
+
+Reuse the built-in GitHub MCP from a signed-in Copilot CLI session. This path was verified on macOS with Copilot CLI 1.0.123. From the MCP2bench project directory, keep `npm start` running and open a second terminal in the same directory.
+
+```sh
+copilot --experimental --add-github-mcp-tool=list_issues \
+  --additional-mcp-config='{"mcpServers":{"mcp2bench":{"type":"http","url":"http://127.0.0.1:4321/mcp","tools":["*"]}}}'
+```
+
+Approve the project’s `mcp2bench` extension launch in Copilot. Ask Copilot to use its built-in GitHub MCP to build a read-only table of issues from a repository you can access. The source returned by `list_source_tools` identifies the Copilot session, GitHub server, and account. GitHub authorization stays in Copilot.
+
+Ask Copilot to run `open_workbench` or open the saved URL in a browser. Keep that Copilot session open for live reads. If a saved workbench reports that its source is unavailable, resume that session with `copilot --resume=SESSION_ID` and check the connection in Copilot. To use a different session or account, preview and save with the new source. Use one Copilot session per `WORKBENCH_DATA_DIR` and set the same directory for the runner and Copilot if you override it. [Copilot CLI configuration and permissions](https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference)
 
 ## Try a read-only workbench
 
