@@ -20,13 +20,21 @@ const workbench = {
   }],
 };
 
+const feedbackWorkbench = {
+  ...workbench,
+  actions: [{
+    ...workbench.actions[0],
+    feedback: [{ when: { path: '/created', equals: true }, message: '已创建排查单' }],
+  }],
+};
+
 async function startBuildWorkbench(t, { enableWrite = true, createIssue } = {}) {
   let builds = [
     { id: 42, url: 'https://builds.example/runs/42' },
     { id: 43, url: 'https://builds.example/runs/43' },
   ];
   const writes = [];
-  const sourceUrl = await startSource(t, mcp => {
+  const sourceUrl = await startSource(t, (mcp, disconnect) => {
     mcp.registerTool('list_builds', { annotations: { readOnlyHint: true } }, () => ({
       content: [{ type: 'text', text: JSON.stringify(builds) }],
     }));
@@ -34,7 +42,7 @@ async function startBuildWorkbench(t, { enableWrite = true, createIssue } = {}) 
       inputSchema: { owner: z.string(), repo: z.string(), title: z.string(), body: z.string() },
     }, args => {
       writes.push(args);
-      return createIssue?.() ?? { content: [{
+      return createIssue?.(disconnect) ?? { content: [{
         type: 'text',
         text: JSON.stringify({ id: 7, url: 'https://github.com/support/incident-log/issues/7' }),
       }] };
@@ -49,6 +57,77 @@ async function startBuildWorkbench(t, { enableWrite = true, createIssue } = {}) 
 function rowAction(page, pageUrl, rowKey) {
   return actionTargets(page, pageUrl).find(target => target.searchParams.get('row') === rowKey);
 }
+
+test('a saved feedback workbench reports the selected update and then zero updated records', async t => {
+  const records = [
+    { feedback_id: 41, review_state: 'pending' },
+    { feedback_id: 42, review_state: 'pending' },
+  ];
+  const writes = [];
+  const sourceUrl = await startSource(t, mcp => {
+    mcp.registerTool('list_feedback', { annotations: { readOnlyHint: true } }, () => ({
+      content: [{ type: 'text', text: JSON.stringify(records) }],
+    }));
+    mcp.registerTool('mark_reviewed', { inputSchema: { feedback_id: z.number() } }, args => {
+      writes.push(args);
+      const record = records.find(record => record.feedback_id === args.feedback_id);
+      const rows = record?.review_state === 'pending' ? [record] : [];
+      for (const row of rows) row.review_state = 'reviewed';
+      return {
+        content: [],
+        structuredContent: { success: true, data: { statements: [{ rows, count: rows.length }] } },
+      };
+    });
+  });
+  const { client } = await startRunner(t, { sources: { db: { url: sourceUrl, write: ['mark_reviewed'] } } });
+  const reviewWorkbench = {
+    id: 'feedback-review',
+    title: '反馈复核',
+    query: { source: 'db', tool: 'list_feedback' },
+    rowKey: '/feedback_id',
+    columns: [{ label: '编号', path: '/feedback_id' }, { label: '状态', path: '/review_state' }],
+    actions: [{
+      id: 'mark-reviewed',
+      label: '标记已复核',
+      source: 'db',
+      tool: 'mark_reviewed',
+      rowArgs: { feedback_id: '/feedback_id' },
+      feedback: [
+        { when: { path: '/data/statements/0/rows/0/review_state', equals: 'reviewed' }, message: '已复核' },
+        { when: { path: '/data/statements/0/count', equals: '0' }, message: '收到字符串计数' },
+        { when: { path: '/data/statements/0/count', equals: 0 }, message: '本次未更新记录' },
+        { when: { path: '/success', equals: true }, message: '收到通用成功标记' },
+      ],
+    }],
+  };
+
+  const preview = await call(client, 'preview_workbench_draft', { workbench: reviewWorkbench });
+  assert.deepEqual(preview.structuredContent?.actions, [{ id: 'mark-reviewed', label: '标记已复核' }], preview.content[0].text);
+  const saved = await call(client, 'save_workbench', { workbench: reviewWorkbench });
+  assert.ok(saved.structuredContent?.url, saved.content[0].text);
+  const { url } = saved.structuredContent;
+  const target = rowAction(await (await fetch(url)).text(), url, '42');
+  assert.ok(target);
+  assert.deepEqual(writes, []);
+
+  const updated = await postAction(target, url);
+  assert.equal(updated.status, 200);
+  const updatedPage = await updated.text();
+  assert.match(updatedPage, /<p>已复核<\/p>/);
+  assert.doesNotMatch(updatedPage, /收到通用成功标记|查看结果/);
+  assert.match(updatedPage, /href="\/workbenches\/feedback-review">返回反馈复核/);
+
+  const repeated = await postAction(target, url);
+  assert.equal(repeated.status, 200);
+  const repeatedPage = await repeated.text();
+  assert.match(repeatedPage, /<p>本次未更新记录<\/p>/);
+  assert.doesNotMatch(repeatedPage, /收到通用成功标记|收到字符串计数/);
+  assert.deepEqual(writes, [{ feedback_id: 42 }, { feedback_id: 42 }]);
+
+  const reopened = await (await fetch(url)).text();
+  assert.match(reopened, /<td>41<\/td><td>pending<\/td>/);
+  assert.match(reopened, /<td>42<\/td><td>reviewed<\/td>/);
+});
 
 test('drafting and opening a workbench only reads, then the clicked row creates an issue in the configured repository', async t => {
   const { client, writes, setBuilds } = await startBuildWorkbench(t);
@@ -101,6 +180,30 @@ test('a workbench action requires a stable row key and valid row bindings', asyn
   assert.deepEqual(writes, []);
 });
 
+test('draft and save reject missing or invalid feedback rules without executing the action', async t => {
+  const { client, writes } = await startBuildWorkbench(t);
+  const rule = feedbackWorkbench.actions[0].feedback[0];
+  for (const [feedback, error] of [
+    [undefined, /Provide feedback rules or resultUrlPath/],
+    [[], /actions\[0\]\.feedback/],
+    [[{ ...rule, when: { path: 'created', equals: true } }], /feedback\[0\]\.when\.path/],
+    [[{ ...rule, when: { path: '/created', equals: { value: true } } }], /feedback\[0\]\.when\.equals/],
+    [[{ ...rule, message: '  ' }], /feedback\[0\]\.message/],
+  ]) {
+    const invalid = {
+      ...feedbackWorkbench,
+      actions: [{ ...feedbackWorkbench.actions[0], resultUrlPath: undefined, feedback }],
+    };
+    for (const tool of ['preview_workbench_draft', 'save_workbench']) {
+      const result = await call(client, tool, { workbench: invalid });
+      assert.equal(result.isError, true);
+      assert.match(result.content[0].text, error);
+    }
+  }
+  assert.deepEqual((await call(client, 'list_workbenches')).structuredContent, { workbenches: [] });
+  assert.deepEqual(writes, []);
+});
+
 test('invalid action arguments are rejected without replacing the saved workbench', async t => {
   const { client, writes } = await startBuildWorkbench(t);
   const saved = await call(client, 'save_workbench', { workbench });
@@ -148,10 +251,68 @@ test('only a same-origin POST can write, and a row that has disappeared cannot b
   assert.deepEqual(writes, []);
 });
 
-for (const { name, result, message } of [
+test('feedback rules decide the page even when an unmatched reply includes a link and a generic success flag', async t => {
+  const { client } = await startBuildWorkbench(t, { createIssue: () => ({
+    content: [],
+    structuredContent: { success: true, url: 'https://github.com/support/incident-log/issues/7' },
+  }) });
+  const { structuredContent: saved } = await call(client, 'save_workbench', { workbench: feedbackWorkbench });
+  const target = rowAction(await (await fetch(saved.url)).text(), saved.url, '42');
+  const response = await postAction(target, saved.url);
+  assert.equal(response.status, 200);
+  const html = await response.text();
+  assert.match(html, /已收到工具返回，尚未确认业务结果/);
+  assert.match(html, /href="\/workbenches\/failed-builds">返回失败构建/);
+  assert.doesNotMatch(html, /操作成功|操作结果不确定|查看结果/);
+});
+
+test('an empty tool reply is unconfirmed while an explicit JSON null can match a rule', async t => {
+  let reply = { content: [] };
+  const { client } = await startBuildWorkbench(t, { createIssue: () => reply });
+  const nullWorkbench = {
+    ...feedbackWorkbench,
+    actions: [{
+      ...feedbackWorkbench.actions[0],
+      feedback: [{ when: { path: '', equals: null }, message: '返回了 <null>' }],
+    }],
+  };
+  const { structuredContent: saved } = await call(client, 'save_workbench', { workbench: nullWorkbench });
+  const target = rowAction(await (await fetch(saved.url)).text(), saved.url, '42');
+
+  const empty = await postAction(target, saved.url);
+  assert.equal(empty.status, 200);
+  assert.match(await empty.text(), /已收到工具返回，尚未确认业务结果/);
+
+  reply = { content: [{ type: 'text', text: 'null' }] };
+  const explicitNull = await postAction(target, saved.url);
+  assert.equal(explicitNull.status, 200);
+  assert.match(await explicitNull.text(), /<p>返回了 &lt;null&gt;<\/p>/);
+});
+
+test('losing the reply after dispatch asks the user to verify before repeating the write', async t => {
+  const { client, writes } = await startBuildWorkbench(t, { createIssue: disconnect => {
+    disconnect();
+    return { content: [] };
+  } });
+  const { structuredContent: saved } = await call(client, 'save_workbench', { workbench: feedbackWorkbench });
+  const target = rowAction(await (await fetch(saved.url)).text(), saved.url, '42');
+  const response = await postAction(target, saved.url);
+  assert.equal(response.status, 502);
+  const html = await response.text();
+  assert.match(html, /未收到工具回执.*操作结果不确定.*到源系统核对.*再决定是否重试/);
+  assert.match(html, /href="\/workbenches\/failed-builds">返回失败构建/);
+  assert.equal(writes.length, 1);
+});
+
+for (const { name, result, message, definition = workbench } of [
   {
     name: 'an explicit write failure displays the source error and asks the user to check before retrying',
-    result: { isError: true, content: [{ type: 'text', text: 'Repository permission denied' }] },
+    definition: feedbackWorkbench,
+    result: {
+      isError: true,
+      content: [{ type: 'text', text: 'Repository permission denied' }],
+      structuredContent: { created: true },
+    },
     message: /操作失败.*请到源系统核对后再试.*Repository permission denied/,
   },
   {
@@ -162,13 +323,14 @@ for (const { name, result, message } of [
 ]) {
   test(name, async t => {
     const { client, writes } = await startBuildWorkbench(t, { createIssue: () => result });
-    const { structuredContent: saved } = await call(client, 'save_workbench', { workbench });
+    const { structuredContent: saved } = await call(client, 'save_workbench', { workbench: definition });
     const target = rowAction(await (await fetch(saved.url)).text(), saved.url, '42');
     const response = await postAction(target, saved.url);
     assert.equal(response.status, 502);
     const html = await response.text();
     assert.match(html, message);
-    assert.doesNotMatch(html, /javascript:|查看结果/);
+    assert.match(html, /href="\/workbenches\/failed-builds">返回失败构建/);
+    assert.doesNotMatch(html, /javascript:|查看结果|已创建排查单/);
     assert.equal(writes.length, 1);
   });
 }

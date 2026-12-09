@@ -59,9 +59,18 @@ export function actionPage(workbench, action, result) {
     case 'success':
       content = `<p>操作成功。<a href="${escapeHtml(result.url)}" target="_blank" rel="noreferrer">查看结果</a></p>`;
       break;
-    case 'unknown':
-      content = '<p>操作结果不确定。请先到源系统核对，再决定是否重试。</p>';
+    case 'feedback':
+      content = `<p>${escapeHtml(result.message)}</p>`;
       break;
+    case 'unconfirmed':
+      content = '<p>已收到工具返回，尚未确认业务结果。请到源系统核对。</p>';
+      break;
+    case 'no-reply':
+    case 'unknown': {
+      const reason = result.status === 'no-reply' ? '未收到工具回执。' : '';
+      content = `<p>${reason}操作结果不确定。请先到源系统核对，再决定是否重试。</p>`;
+      break;
+    }
     case 'missing-row':
       content = '<p>这条记录已经不在当前工作台中。请返回工作台查看最新记录。</p>';
       break;

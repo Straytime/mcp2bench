@@ -82,7 +82,7 @@ export async function createSources(sourcesFile, env) {
     },
     async read({ source, tool, args = {} }) {
       return withTool({ source, tool }, 'read', async client =>
-        unwrap(await client.callTool({ name: tool, arguments: args })));
+        unwrap(await client.callTool({ name: tool, arguments: args })) ?? null);
     },
     writeArgsValidator(action) {
       return withTool(action, 'write', (_, { inputSchema }) =>
@@ -90,9 +90,8 @@ export async function createSources(sourcesFile, env) {
     },
     async write({ source, tool, args }) {
       return withTool({ source, tool }, 'write', async client => {
-        const result = await client.callTool({ name: tool, arguments: args }).catch(() => null);
-        if (result === null) return null;
-        return unwrap(result);
+        const result = await client.callTool({ name: tool, arguments: args }).catch(() => undefined);
+        return result === undefined ? { status: 'no-reply' } : { status: 'received', value: unwrap(result) };
       });
     },
   };
@@ -116,6 +115,6 @@ function unwrap(result) {
   try {
     return JSON.parse(text);
   } catch {
-    return text || null;
+    return text || undefined;
   }
 }

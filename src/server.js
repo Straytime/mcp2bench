@@ -61,7 +61,10 @@ export async function createRunner({ dataDir = '.workbench', sourcesFile, env = 
         if (action) {
           const result = await runRowAction(workbench, action, searchParams.get('row'), sources)
             .catch(error => ({ status: 'failed', message: error.message }));
-          const status = { success: 200, 'missing-row': 409, failed: 502, unknown: 502 }[result.status];
+          const status = {
+            success: 200, feedback: 200, unconfirmed: 200,
+            'missing-row': 409, failed: 502, 'no-reply': 502, unknown: 502,
+          }[result.status];
           sendPage(response, status, actionPage(workbench, action, result));
           return;
         }
