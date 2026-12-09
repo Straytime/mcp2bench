@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { CallToolRequestSchema, ErrorCode } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
 import { actionTargets, call, postAction, startRunner, startSource } from './helpers.js';
 
@@ -28,18 +29,20 @@ const feedbackWorkbench = {
   }],
 };
 
-async function startBuildWorkbench(t, { enableWrite = true, createIssue } = {}) {
+async function startBuildWorkbench(t, { enableWrite = true, createIssue, outputSchema, rpcError } = {}) {
   let builds = [
     { id: 42, url: 'https://builds.example/runs/42' },
     { id: 43, url: 'https://builds.example/runs/43' },
   ];
   const writes = [];
   const sourceUrl = await startSource(t, (mcp, disconnect) => {
-    mcp.registerTool('list_builds', { annotations: { readOnlyHint: true } }, () => ({
+    const listBuilds = () => ({
       content: [{ type: 'text', text: JSON.stringify(builds) }],
-    }));
+    });
+    mcp.registerTool('list_builds', { annotations: { readOnlyHint: true } }, listBuilds);
     mcp.registerTool('create_issue', {
       inputSchema: { owner: z.string(), repo: z.string(), title: z.string(), body: z.string() },
+      outputSchema,
     }, args => {
       writes.push(args);
       return createIssue?.(disconnect) ?? { content: [{
@@ -47,6 +50,13 @@ async function startBuildWorkbench(t, { enableWrite = true, createIssue } = {}) 
         text: JSON.stringify({ id: 7, url: 'https://github.com/support/incident-log/issues/7' }),
       }] };
     });
+    if (rpcError) {
+      mcp.server.setRequestHandler(CallToolRequestSchema, async ({ params }) => {
+        if (params.name === 'list_builds') return listBuilds();
+        writes.push(params.arguments);
+        throw rpcError;
+      });
+    }
   });
   const runner = await startRunner(t, {
     sources: { ci: { url: sourceUrl, ...(enableWrite && { write: ['create_issue'] }) } },
@@ -380,10 +390,23 @@ test('losing the reply after dispatch asks the user to verify before repeating t
   assert.equal(writes.length, 1);
 });
 
-for (const { name, result, message, definition = workbench } of [
+for (const { name, result, message, outputSchema, rpcError, definition = workbench } of [
   {
-    name: 'an explicit write failure displays the source error and asks the user to check before retrying',
+    name: 'a JSON-RPC rejection displays the source reason',
     definition: feedbackWorkbench,
+    rpcError: Object.assign(new Error('The repository does not accept this issue type'), { code: ErrorCode.InvalidParams }),
+    message: /操作失败.*The repository does not accept this issue type/,
+  },
+  {
+    name: 'a server-defined JSON-RPC error displays the source reason',
+    definition: feedbackWorkbench,
+    rpcError: Object.assign(new Error('Repository is archived'), { code: -32000 }),
+    message: /操作失败.*Repository is archived/,
+  },
+  {
+    name: 'an explicit write failure with structured error details displays the source reason',
+    definition: feedbackWorkbench,
+    outputSchema: { id: z.number(), url: z.string() },
     result: {
       isError: true,
       content: [{ type: 'text', text: 'Repository permission denied' }],
@@ -398,7 +421,7 @@ for (const { name, result, message, definition = workbench } of [
   },
 ]) {
   test(name, async t => {
-    const { client, writes } = await startBuildWorkbench(t, { createIssue: () => result });
+    const { client, writes } = await startBuildWorkbench(t, { createIssue: () => result, outputSchema, rpcError });
     const { structuredContent: saved } = await call(client, 'save_workbench', { workbench: definition });
     const target = rowAction(await (await fetch(saved.url)).text(), saved.url, '42');
     const response = await postAction(target, saved.url);
