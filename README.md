@@ -154,6 +154,33 @@ Use JSON Pointer paths to extract arrays and fields. The runner uses the entire 
 
 </details>
 
+## Configure row action feedback
+
+Add `feedback` to an action to choose what the standalone result page shows. The runner checks rules in order and uses the first whose `when.path` in the tool response exactly equals `when.equals`. Each rule has a `message` and can include a `resultUrlPath` pointing to an HTTP(S) URL in the same response. If that URL is missing or invalid, the message still appears. If no rule matches, the page says the tool replied and the outcome still needs verification. Previewing and saving validate the rule structure without running the action.
+
+For a DBHub feedback review workbench, use a parameterized `UPDATE … RETURNING review_state` that only updates the selected pending record. Add these rules to the action to report either the returned review state or zero updated rows. [DBHub response format](https://github.com/bytebase/dbhub/blob/main/docs/tools/execute-sql.mdx#response-format)
+
+```json
+{
+  "feedback": [
+    { "when": { "path": "/data/statements/0/rows/0/review_state", "equals": "reviewed" }, "message": "Reviewed." },
+    { "when": { "path": "/data/statements/0/count", "equals": 0 }, "message": "No records updated." }
+  ]
+}
+```
+
+For a tool that returns `status: "created"` with the new issue address in `url`, use a rule with both a message and a link.
+
+```json
+{
+  "when": { "path": "/status", "equals": "created" },
+  "message": "Issue created.",
+  "resultUrlPath": "/url"
+}
+```
+
+The GitHub release triage example above uses action-level `resultUrlPath: "/url"` to open the newly created issue. Saved workbenches using this link-only format still work at their original address. When an action defines `feedback`, its matching rule controls the result page and its link.
+
 ## Use a saved workbench
 
 ### Send text or an annotation in Cursor

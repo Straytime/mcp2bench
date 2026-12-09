@@ -152,6 +152,33 @@ Agent 用 `list_source_tools` 找到运行器能调用的工具，用 `preview_s
 
 </details>
 
+## 配置行操作反馈
+
+在动作中添加 `feedback`，可以决定独立网页的结果页显示什么。运行器按顺序查找 `when.path` 指向的工具返回值与 `when.equals` 完全相等的第一条规则。每条规则都要写 `message`，也可用 `resultUrlPath` 指向同一份返回中的 HTTP(S) 链接。链接缺失或无效时，页面仍显示文字。没有规则匹配时，页面提示已收到工具返回，业务结果仍需核对。预览和保存只校验规则结构，不执行动作。
+
+以 DBHub 反馈复核台为例，使用带参数的 `UPDATE … RETURNING review_state`，只更新选中的待复核记录。在动作中加入以下规则，分别根据返回的复核状态或零行更新显示文字。[DBHub 返回格式](https://github.com/bytebase/dbhub/blob/main/docs/tools/execute-sql.mdx#response-format)
+
+```json
+{
+  "feedback": [
+    { "when": { "path": "/data/statements/0/rows/0/review_state", "equals": "reviewed" }, "message": "已复核" },
+    { "when": { "path": "/data/statements/0/count", "equals": 0 }, "message": "本次未更新记录" }
+  ]
+}
+```
+
+如果工具用 `status: "created"` 表示创建完成，并在 `url` 返回新建 Issue 的地址，可以用一条规则同时显示文字和链接。
+
+```json
+{
+  "when": { "path": "/status", "equals": "created" },
+  "message": "已创建排查单",
+  "resultUrlPath": "/url"
+}
+```
+
+上面的 GitHub 发布排查台直接在动作上配置 `resultUrlPath: "/url"`，用于打开新建的 Issue。沿用这一配置的工作台仍能从原地址打开和使用。动作配置了 `feedback` 时，结果页的文字和链接由匹配的规则决定。
+
 ## 使用已保存的工作台
 
 ### 在 Cursor 里发文字或标注

@@ -32,6 +32,7 @@ const actionSchema = z.strictObject({
   feedback: z.array(z.strictObject({
     when: equalityPredicate.describe('Match a field in the tool result to the specified value.'),
     message: z.string().trim().min(1).describe('Text shown on the result page when this rule matches.'),
+    resultUrlPath: pointer.optional().describe('Path to the optional HTTP(S) link shown when this rule matches.'),
   })).min(1).optional().describe('Feedback rules checked in order. Only the first match is shown. Required without resultUrlPath.'),
   resultUrlPath: pointer.optional().describe('Path to the HTTP(S) result link for actions without feedback rules.'),
 }).refine(({ feedback, resultUrlPath }) => feedback !== undefined || resultUrlPath !== undefined, {
@@ -152,7 +153,9 @@ export async function runRowAction(workbench, action, rowKey, sources) {
   if (result.status === 'no-reply') return result;
   if (action.feedback) {
     const rule = action.feedback.find(({ when }) => matches(result.value, when));
-    return rule ? { status: 'feedback', message: rule.message } : { status: 'unconfirmed' };
+    if (!rule) return { status: 'unconfirmed' };
+    const url = rule.resultUrlPath === undefined ? null : webUrl(readPointer(result.value, rule.resultUrlPath));
+    return { status: 'feedback', message: rule.message, url };
   }
   const url = webUrl(readPointer(result.value, action.resultUrlPath));
   return url ? { status: 'success', url } : { status: 'unknown' };

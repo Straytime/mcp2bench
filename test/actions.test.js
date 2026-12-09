@@ -189,6 +189,7 @@ test('draft and save reject missing or invalid feedback rules without executing 
     [[{ ...rule, when: { path: 'created', equals: true } }], /feedback\[0\]\.when\.path/],
     [[{ ...rule, when: { path: '/created', equals: { value: true } } }], /feedback\[0\]\.when\.equals/],
     [[{ ...rule, message: '  ' }], /feedback\[0\]\.message/],
+    [[{ ...rule, resultUrlPath: 'url' }], /feedback\[0\]\.resultUrlPath/],
   ]) {
     const invalid = {
       ...feedbackWorkbench,
@@ -251,12 +252,54 @@ test('only a same-origin POST can write, and a row that has disappeared cannot b
   assert.deepEqual(writes, []);
 });
 
+test('the first matching feedback rule shows its message and its issue link', async t => {
+  const { client, writes } = await startBuildWorkbench(t, { createIssue: () => ({
+    content: [],
+    structuredContent: {
+      created: true,
+      issue: { url: 'https://github.com/support/incident-log/issues/7' },
+      url: 'https://github.com/support/incident-log/issues/8',
+    },
+  }) });
+  const definition = {
+    ...feedbackWorkbench,
+    actions: [{
+      ...feedbackWorkbench.actions[0],
+      feedback: [
+        { when: { path: '/created', equals: true }, message: '已创建排查单', resultUrlPath: '/issue/url' },
+        { when: { path: '/created', equals: true }, message: '后续反馈', resultUrlPath: '/url' },
+      ],
+    }],
+  };
+  const preview = await call(client, 'preview_workbench_draft', { workbench: definition });
+  assert.equal(preview.isError, undefined, preview.content[0].text);
+  const saved = await call(client, 'save_workbench', { workbench: definition });
+  assert.ok(saved.structuredContent?.url, saved.content[0].text);
+  const { url } = saved.structuredContent;
+  const target = rowAction(await (await fetch(url)).text(), url, '42');
+  assert.deepEqual(writes, []);
+
+  const response = await postAction(target, url);
+  assert.equal(response.status, 200);
+  const html = await response.text();
+  assert.match(html, /已创建排查单/);
+  assert.match(html, /href="https:\/\/github\.com\/support\/incident-log\/issues\/7"[^>]*>查看结果/);
+  assert.doesNotMatch(html, /后续反馈|issues\/8/);
+});
+
 test('feedback rules decide the page even when an unmatched reply includes a link and a generic success flag', async t => {
   const { client } = await startBuildWorkbench(t, { createIssue: () => ({
     content: [],
     structuredContent: { success: true, url: 'https://github.com/support/incident-log/issues/7' },
   }) });
-  const { structuredContent: saved } = await call(client, 'save_workbench', { workbench: feedbackWorkbench });
+  const definition = {
+    ...feedbackWorkbench,
+    actions: [{
+      ...feedbackWorkbench.actions[0],
+      feedback: [{ ...feedbackWorkbench.actions[0].feedback[0], resultUrlPath: '/url' }],
+    }],
+  };
+  const { structuredContent: saved } = await call(client, 'save_workbench', { workbench: definition });
   const target = rowAction(await (await fetch(saved.url)).text(), saved.url, '42');
   const response = await postAction(target, saved.url);
   assert.equal(response.status, 200);
@@ -264,6 +307,39 @@ test('feedback rules decide the page even when an unmatched reply includes a lin
   assert.match(html, /已收到工具返回，尚未确认业务结果/);
   assert.match(html, /href="\/workbenches\/failed-builds">返回失败构建/);
   assert.doesNotMatch(html, /操作成功|操作结果不确定|查看结果/);
+});
+
+test('matched feedback shows only its message when it has no usable link', async t => {
+  let issue;
+  const { client } = await startBuildWorkbench(t, { createIssue: () => ({
+    content: [],
+    structuredContent: { created: true, issue, url: 'https://github.com/support/incident-log/issues/7' },
+  }) });
+  const rule = feedbackWorkbench.actions[0].feedback[0];
+  for (const [resultUrlPath, issueResult] of [
+    [undefined, {}],
+    ['/issue/url', {}],
+    ['/issue/url', { url: 'javascript:alert(1)' }],
+  ]) {
+    issue = issueResult;
+    const definition = {
+      ...feedbackWorkbench,
+      actions: [{
+        ...feedbackWorkbench.actions[0],
+        feedback: [
+          { ...rule, resultUrlPath },
+          { ...rule, message: '后续反馈', resultUrlPath: '/url' },
+        ],
+      }],
+    };
+    const { structuredContent: saved } = await call(client, 'save_workbench', { workbench: definition });
+    const target = rowAction(await (await fetch(saved.url)).text(), saved.url, '42');
+    const response = await postAction(target, saved.url);
+    assert.equal(response.status, 200);
+    const html = await response.text();
+    assert.match(html, /已创建排查单/);
+    assert.doesNotMatch(html, /后续反馈|操作成功|查看结果|issues\/7|javascript:/);
+  }
 });
 
 test('an empty tool reply is unconfirmed while an explicit JSON null can match a rule', async t => {

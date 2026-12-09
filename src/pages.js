@@ -57,11 +57,12 @@ export function actionPage(workbench, action, result) {
   let content;
   switch (result.status) {
     case 'success':
-      content = `<p>操作成功。<a href="${escapeHtml(result.url)}" target="_blank" rel="noreferrer">查看结果</a></p>`;
+    case 'feedback': {
+      const message = result.status === 'success' ? '操作成功。' : result.message;
+      const link = result.url ? `<a href="${escapeHtml(result.url)}" target="_blank" rel="noreferrer">查看结果</a>` : '';
+      content = `<p>${escapeHtml(message)}${link}</p>`;
       break;
-    case 'feedback':
-      content = `<p>${escapeHtml(result.message)}</p>`;
-      break;
+    }
     case 'unconfirmed':
       content = '<p>已收到工具返回，尚未确认业务结果。请到源系统核对。</p>';
       break;

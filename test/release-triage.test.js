@@ -136,7 +136,7 @@ test('a filtered row writes its own build link before and after restarting at th
   assert.doesNotMatch(current, /octo\/portal\/actions\/runs\/41/);
   const portal = await (await fetch(`${url}?repository=octo%2Fportal&branch=hotfix%2F2`)).text();
   const secondIssue = await submitOnlyVisibleAction(portal, url);
-  assert.match(secondIssue, /href="https:\/\/github\.com\/octo\/incident-log\/issues\/2"/);
+  assert.match(secondIssue, /操作成功。<a href="https:\/\/github\.com\/octo\/incident-log\/issues\/2"[^>]*>查看结果/);
   assert.deepEqual(writes, [
     { method: 'create', owner: 'octo', repo: 'incident-log', title: '跟进失败构建', body: 'https://github.com/octo/worker/actions/runs/41' },
     { method: 'create', owner: 'octo', repo: 'incident-log', title: '跟进失败构建', body: 'https://github.com/octo/portal/actions/runs/44' },
