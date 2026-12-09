@@ -1,5 +1,6 @@
+import { createHash } from 'node:crypto';
 import { once } from 'node:events';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer, request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -7,7 +8,8 @@ import { z } from 'zod';
 
 const host = 'github-copilot';
 export const githubMcpServer = 'github-mcp-server';
-const endpointFile = dataDir => join(dataDir, 'copilot-socket');
+const endpointDirectory = dataDir => join(dataDir, 'copilot-sockets');
+const endpointName = session => createHash('sha256').update(session).digest('hex');
 
 export const sourceReference = z.union([
   z.string().min(1),
@@ -31,14 +33,11 @@ function reconnect(source) {
 export class CopilotRejection extends Error {}
 
 export function createCopilotSources(dataDir) {
-  async function call(operation, input = {}) {
-    let socketPath;
-    try {
-      socketPath = await readFile(endpointFile(dataDir), 'utf8');
-    } catch (error) {
-      if (error.code === 'ENOENT') return;
-      throw error;
-    }
+  const endpoints = endpointDirectory(dataDir);
+
+  async function call(endpoint, operation, input = {}) {
+    const socketPath = await readEndpoint(join(endpoints, endpoint));
+    if (!socketPath) return;
     return new Promise((resolve, reject) => {
       const connection = request({ socketPath, method: 'POST', path: '/' + operation }, async response => {
         try {
@@ -59,22 +58,30 @@ export function createCopilotSources(dataDir) {
   async function requireSource(operation, source, input) {
     let reply;
     try {
-      reply = await call(operation, { source, ...input });
+      reply = await call(endpointName(source.session), operation, { source, ...input });
     } catch (error) {
       throw new Error(`${error.message} ${reconnect(source)}`, { cause: error });
     }
     if (!reply) throw new CopilotRejection(reconnect(source));
     if (reply.error) {
       const { message, code, data } = reply.error;
-      const denied = /\bpermission (?:was )?denied\b/i.test(message);
-      const ReplyError = reply.dispatched && !denied ? Error : CopilotRejection;
+      const ReplyError = !reply.dispatched || confirmedRejection(reply.error) ? CopilotRejection : Error;
       throw Object.assign(new ReplyError(`${message} ${reconnect(source)}`), { code, data });
     }
     return reply.value;
   }
 
   return {
-    async list() { return (await call('list'))?.value ?? []; },
+    async list() {
+      let files;
+      try {
+        files = await readdir(endpoints);
+      } catch (error) {
+        if (error.code === 'ENOENT') return [];
+        throw error;
+      }
+      return (await Promise.all(files.map(async file => (await call(file, 'list'))?.value ?? []))).flat();
+    },
     listTools: source => requireSource('tools', source),
     callTool: (source, { name, arguments: args }) => requireSource('call', source, { name, args }),
   };
@@ -85,8 +92,10 @@ export async function startCopilotBridge({ session, dataDir = '.workbench' }) {
   const serverName = githubMcpServer;
 
   async function currentSource() {
-    const { servers } = await mcp.list();
-    if (!servers.some(server => server.name === serverName && server.source === 'builtin' && server.status === 'connected')) return;
+    const { servers } = await mcp.listConfigured();
+    const configured = servers.find(server => server.name === serverName);
+    // The connected builtin can be absent from this passive inventory. A configured override is visible.
+    if (configured && (configured.source !== 'builtin' || !configured.enabled)) return;
     const { isAuthenticated, login, host: accountHost } = await session.rpc.gitHubAuth.getStatus();
     if (isAuthenticated && login && accountHost) {
       return { host, session: session.sessionId, server: serverName, account: login, accountHost };
@@ -95,7 +104,11 @@ export async function startCopilotBridge({ session, dataDir = '.workbench' }) {
 
   async function handle(operation, { source, name, args }) {
     const current = await currentSource();
-    if (operation === '/list') return { value: current ? [current] : [] };
+    if (operation === '/list') {
+      if (!current) return { value: [] };
+      await mcp.listTools({ serverName });
+      return { value: [current] };
+    }
     if (!current || Object.keys(current).some(key => current[key] !== source?.[key])) {
       throw new Error('The saved GitHub MCP connection is unavailable.');
     }
@@ -110,7 +123,9 @@ export async function startCopilotBridge({ session, dataDir = '.workbench' }) {
     throw new Error('Unknown Copilot bridge operation.');
   }
 
-  await mkdir(dataDir, { recursive: true });
+  const endpoints = endpointDirectory(dataDir);
+  await mkdir(endpoints, { recursive: true });
+  const endpoint = join(endpoints, endpointName(session.sessionId));
   // Only processes running as this user can reach the bridge. The browser uses the runner's existing routes.
   const directory = await mkdtemp(join(tmpdir(), 'mcp2b-'));
   const socketPath = join(directory, 'copilot.sock');
@@ -130,17 +145,41 @@ export async function startCopilotBridge({ session, dataDir = '.workbench' }) {
   });
   const close = async () => {
     await new Promise(resolve => server.close(resolve));
+    if (await readEndpoint(endpoint) === socketPath) await rm(endpoint, { force: true });
     await rm(directory, { recursive: true, force: true });
   };
   try {
     const listening = once(server, 'listening');
     server.listen(socketPath);
     await listening;
-    await writeFile(endpointFile(dataDir), socketPath);
+    await writeFile(endpoint, socketPath);
     return { close };
   } catch (error) {
     await close();
     throw error;
+  }
+}
+
+async function readEndpoint(file) {
+  try {
+    return await readFile(file, 'utf8');
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+  }
+}
+
+function confirmedRejection({ message, code, data }) {
+  if ([-32700, -32600, -32601, -32602].includes(code) || data?.category === 'permission') return true;
+
+  // Copilot wraps upstream MCP errors, permission decisions and transport failures in InternalError.
+  const prefix = 'Request session.mcp.callTool failed with message: ';
+  if (code !== -32603 || !message.startsWith(prefix)) return false;
+  const detail = message.slice(prefix.length);
+  if (/^(McpError: MCP error -?\d+:|MCP tool not found on )/.test(detail)) return true;
+  try {
+    return ['denied', 'rejected'].includes(JSON.parse(detail)?.resultType);
+  } catch {
+    return false;
   }
 }
 

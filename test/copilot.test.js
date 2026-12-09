@@ -11,7 +11,7 @@ const source = {
   account: 'test-user', accountHost: 'https://github.com',
 };
 
-function fixture({ sessionId = source.session, account = source.account, respondToComment = add => add() } = {}) {
+function fixture({ sessionId = source.session, account = source.account, respondToComment = add => add(), unrelatedServerOffline = false } = {}) {
   let title = 'Original private issue';
   let issueNumber = 2;
   let activeSource = 'builtin';
@@ -23,7 +23,11 @@ function fixture({ sessionId = source.session, account = source.account, respond
       gitHubAuth: { async getStatus() { return { isAuthenticated: true, login: account, host: source.accountHost }; } },
       mcp: {
         async list() {
+          if (unrelatedServerOffline) throw new Error('An unrelated MCP server could not start');
           return { servers: [{ name: github, source: activeSource, status: 'connected' }] };
+        },
+        async listConfigured() {
+          return { servers: activeSource === 'builtin' ? [] : [{ name: github, source: activeSource, enabled: true }] };
         },
         async listTools({ serverName }) {
           assert.equal(serverName, github);
@@ -92,7 +96,7 @@ const commentWorkbench = {
 
 test('a saved row action sends the selected issue to Copilot and renders its receipt', async t => {
   const { client, dataDir } = await startRunner(t, { env: allowComment });
-  const { session, calls, comments } = fixture();
+  const { session, calls, comments } = fixture({ unrelatedServerOffline: true });
   const bridge = await startCopilotBridge({ session, dataDir });
   t.after(() => bridge.close());
 
@@ -121,24 +125,46 @@ test('a saved row action sends the selected issue to Copilot and renders its rec
   assert.deepEqual(comments, { 1: [], 2: ['Reviewed from workbench'] });
 });
 
-test('a refusal in Copilot tells the user to return to Copilot and leaves both issues untouched', async t => {
-  const { client, dataDir } = await startRunner(t, { env: allowComment });
-  const { session, comments } = fixture({ respondToComment() {
-    const error = JSON.stringify({ resultType: 'denied', error: 'Permission denied and could not request permission from user' });
-    throw Object.assign(new Error(`Request session.mcp.callTool failed with message: ${error}`), { code: -32603 });
-  } });
-  const bridge = await startCopilotBridge({ session, dataDir });
-  t.after(() => bridge.close());
-  const { structuredContent: { url } } = await call(client, 'save_workbench', { workbench: commentWorkbench });
-  const [target] = actionTargets(await (await fetch(url)).text(), url);
+for (const { label, message, fields, detail } of [
+  {
+    label: 'reports invalid parameters',
+    message: 'Repository is archived', fields: { code: -32602 }, detail: /Repository is archived/,
+  },
+  {
+    label: 'forwards an MCP rejection',
+    message: 'Request session.mcp.callTool failed with message: McpError: MCP error -32090: Repository is archived',
+    fields: { code: -32603 }, detail: /Repository is archived/,
+  },
+  {
+    label: 'denies permission',
+    message: 'Permission denied and could not request permission from user',
+    fields: { code: -32603, data: { category: 'permission' } }, detail: /Permission denied/,
+  },
+  {
+    label: 'reports that the user rejected the call',
+    message: 'Request session.mcp.callTool failed with message: {"resultType":"rejected","error":"The user rejected this tool call."}',
+    fields: { code: -32603 }, detail: /The user rejected this tool call/,
+  },
+]) {
+  test(`a saved row action leaves both issues untouched when Copilot ${label}`, async t => {
+    const { client, dataDir } = await startRunner(t, { env: allowComment });
+    const { session, comments } = fixture({ respondToComment() {
+      throw Object.assign(new Error(message), fields);
+    } });
+    const bridge = await startCopilotBridge({ session, dataDir });
+    t.after(() => bridge.close());
+    const { structuredContent: { url } } = await call(client, 'save_workbench', { workbench: commentWorkbench });
+    const [target] = actionTargets(await (await fetch(url)).text(), url);
 
-  const response = await postAction(target, url);
-  assert.equal(response.status, 502);
-  const html = await response.text();
-  assert.match(html, /Permission denied.*Return to GitHub Copilot session/);
-  assert.doesNotMatch(html, /操作结果不确定|Comment added/);
-  assert.deepEqual(comments, { 1: [], 2: [] });
-});
+    const response = await postAction(target, url);
+    assert.equal(response.status, 502);
+    const html = await response.text();
+    assert.match(html, detail);
+    assert.match(html, /Return to GitHub Copilot session/);
+    assert.doesNotMatch(html, /操作结果不确定|Comment added/);
+    assert.deepEqual(comments, { 1: [], 2: [] });
+  });
+}
 
 test('an invalid argument in a refreshed row does not reach the Copilot write tool', async t => {
   const { client, dataDir } = await startRunner(t, { env: allowComment });
@@ -159,7 +185,8 @@ test('a lost host receipt asks for source verification and does not repeat the s
   const { client, dataDir } = await startRunner(t, { env: allowComment });
   const { session, calls, comments } = fixture({ respondToComment(add) {
     add();
-    throw Object.assign(new Error('Connection closed'), { code: -32603 });
+    const message = 'Request session.mcp.callTool failed with message: MCP request failed: Transport send error';
+    throw Object.assign(new Error(message), { code: -32603 });
   } });
   const bridge = await startCopilotBridge({ session, dataDir });
   t.after(() => bridge.close());
@@ -211,6 +238,48 @@ test('Copilot discovery, preview and saving reuse the active MCP, and both views
     'owner/private', 'owner/private', 'owner/comment-test', 'owner/private', 'owner/private', 'owner/private',
   ]);
   assert.ok(calls.every(({ serverName, toolName }) => serverName === github && toolName === 'list_issues'));
+});
+
+test('saved workbenches keep their own Copilot sessions when a second session opens or closes', async t => {
+  const { client, dataDir } = await startRunner(t);
+  const first = fixture();
+  first.updateTitle('First session private issue');
+  const firstBridge = await startCopilotBridge({ session: first.session, dataDir });
+  t.after(() => firstBridge.close());
+  const firstSaved = await call(client, 'save_workbench', { workbench });
+  const firstUrl = firstSaved.structuredContent.url;
+
+  const secondSource = { ...source, session: 'second-session' };
+  const second = fixture({ sessionId: secondSource.session });
+  second.updateTitle('Second session private issue');
+  const secondBridge = await startCopilotBridge({ session: second.session, dataDir });
+  try {
+    const listed = (await call(client, 'list_source_tools')).structuredContent.sources;
+    assert.deepEqual(listed.map(item => item.source).sort((a, b) => a.session.localeCompare(b.session)), [source, secondSource]);
+    assert.ok(listed.every(item => item.tools.some(tool => tool.name === 'list_issues')));
+
+    const secondWorkbench = { ...workbench, id: 'second-workbench', query: { ...query, source: secondSource } };
+    const secondSaved = await call(client, 'save_workbench', { workbench: secondWorkbench });
+    for (const [id, url, title] of [
+      [workbench.id, firstUrl, 'First session private issue'],
+      [secondWorkbench.id, secondSaved.structuredContent.url, 'Second session private issue'],
+    ]) {
+      const opened = await call(client, 'open_workbench', { id });
+      assert.deepEqual(opened.structuredContent.rows[0].cells, [title]);
+      assert.ok((await (await fetch(url)).text()).includes(title));
+    }
+  } finally {
+    await secondBridge.close();
+  }
+
+  const listed = (await call(client, 'list_source_tools')).structuredContent.sources;
+  assert.deepEqual(listed.map(item => item.source), [source]);
+  first.updateTitle('First session still online');
+  const opened = await call(client, 'open_workbench', { id: workbench.id });
+  assert.deepEqual(opened.structuredContent.rows[0].cells, ['First session still online']);
+  const page = await fetch(firstUrl);
+  assert.equal(page.status, 200);
+  assert.match(await page.text(), /First session still online/);
 });
 
 

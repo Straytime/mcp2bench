@@ -50,7 +50,7 @@ copilot --experimental --add-github-mcp-tool=list_issues \
 
 在 Copilot 中允许启动项目的 `mcp2bench` 扩展。请 Copilot 使用内置 GitHub MCP，为你有权访问的仓库搭一张只读 Issue 工作台。`list_source_tools` 返回的来源包含 Copilot 会话、GitHub MCP 和账号。GitHub 授权留在 Copilot。
 
-请 Copilot 调用 `open_workbench`，也可以在浏览器打开保存后的地址。读取实时数据时，请保持对应的 Copilot 会话在线。如果工作台提示来源不可用，用 `copilot --resume=SESSION_ID` 恢复原会话，并在 Copilot 检查 GitHub 连接。要换会话或账号，用新来源重新预览和保存。每个 `WORKBENCH_DATA_DIR` 对应一个在线 Copilot 会话。手动指定目录时，请为运行器和 Copilot 设置同一个目录。 [Copilot CLI 配置与权限](https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference)
+请 Copilot 调用 `open_workbench`，也可以在浏览器打开保存后的地址。多个 Copilot 会话可以共用一个数据目录，每个工作台从保存时绑定的会话读取实时数据，请保持对应会话在线。如果工作台提示来源不可用，在项目目录用原启动命令加上 `--resume=SESSION_ID`，然后在 Copilot 检查 GitHub MCP 连接。要换会话或账号，用新来源重新预览和保存。手动设置 `WORKBENCH_DATA_DIR` 时，请为运行器和 Copilot 设置同一个目录。 [Copilot CLI 配置与权限](https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference)
 
 如果要让工作台的行按钮给 GitHub Issue 留言，用 `WORKBENCH_COPILOT_WRITE=add_issue_comment npm start` 启动运行器，并在上面的 Copilot 命令中加入 `--add-github-mcp-tool=add_issue_comment`。保持 Copilot 的手动审批模式。在独立网页点击某行按钮后，可在 Copilot 核对所选记录和参数，再决定是否批准。预览、保存和打开只读取实时数据。未收到回执时，先到 GitHub 核对再决定是否重试。 [宿主 MCP 实测](docs/host-mcp-probe.md)
 
