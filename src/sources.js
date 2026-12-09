@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { AjvJsonSchemaValidator } from '@modelcontextprotocol/sdk/validation/ajv';
+import { CallToolResultSchema, ErrorCode, McpError } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
 
 const sourceConfig = z.record(z.string(), z.strictObject({
@@ -10,6 +11,16 @@ const sourceConfig = z.record(z.string(), z.strictObject({
   read: z.array(z.string()).optional(),
   write: z.array(z.string().min(1)).optional(),
 }));
+
+// Servers can also use these codes. Match the SDK's local messages as well.
+const noReplyMessages = [
+  new McpError(ErrorCode.ConnectionClosed, 'Connection closed').message,
+  new McpError(ErrorCode.RequestTimeout, 'Request timed out').message,
+];
+
+// Keep the source's error text when its structured details differ from the success schema.
+const writeResultSchema = CallToolResultSchema.transform(result =>
+  result.isError ? { ...result, structuredContent: undefined } : result);
 
 export async function createSources(sourcesFile, env) {
   const file = sourcesFile ?? 'sources.local.json';
@@ -82,7 +93,7 @@ export async function createSources(sourcesFile, env) {
     },
     async read({ source, tool, args = {} }) {
       return withTool({ source, tool }, 'read', async client =>
-        unwrap(await client.callTool({ name: tool, arguments: args })));
+        unwrap(await client.callTool({ name: tool, arguments: args })) ?? null);
     },
     writeArgsValidator(action) {
       return withTool(action, 'write', (_, { inputSchema }) =>
@@ -90,9 +101,14 @@ export async function createSources(sourcesFile, env) {
     },
     async write({ source, tool, args }) {
       return withTool({ source, tool }, 'write', async client => {
-        const result = await client.callTool({ name: tool, arguments: args }).catch(() => null);
-        if (result === null) return null;
-        return unwrap(result);
+        let result;
+        try {
+          result = await client.callTool({ name: tool, arguments: args }, writeResultSchema);
+        } catch (error) {
+          if (error instanceof McpError && !noReplyMessages.includes(error.message)) throw error;
+          return { status: 'no-reply' };
+        }
+        return { status: 'received', value: unwrap(result) };
       });
     },
   };
@@ -116,6 +132,6 @@ function unwrap(result) {
   try {
     return JSON.parse(text);
   } catch {
-    return text || null;
+    return text || undefined;
   }
 }

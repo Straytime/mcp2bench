@@ -52,7 +52,7 @@ export async function startSource(t, registerTools, { token } = {}) {
       return;
     }
     const mcp = new McpServer({ name: 'test-source', version: '1.0.0' });
-    registerTools(mcp);
+    registerTools(mcp, () => response.destroy());
     const transport = new StreamableHTTPServerTransport({ enableJsonResponse: true });
     response.on('close', () => void mcp.close());
     await mcp.connect(transport);

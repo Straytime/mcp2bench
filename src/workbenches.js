@@ -8,6 +8,7 @@ export const pointer = z.string().regex(/^(?:\/(?:[^~]|~[01])*)?$/)
   .describe('JSON Pointer such as /runs/0/url. The empty string selects the whole value.');
 
 const scalar = z.union([z.string(), z.number(), z.boolean(), z.null()]);
+const equalityPredicate = z.strictObject({ path: pointer, equals: scalar });
 
 const querySchema = z.strictObject({
   source: z.string().min(1),
@@ -16,7 +17,7 @@ const querySchema = z.strictObject({
   resultPath: pointer.optional().describe('Path from the tool result to the array of records; omit for an array result.'),
   rowFields: z.record(z.string(), scalar).optional()
     .describe('Literal fields added to each object record, for example a repository name omitted by the tool.'),
-  where: z.strictObject({ path: pointer, equals: scalar }).optional()
+  where: equalityPredicate.optional()
     .describe('Keep records whose field exactly matches the specified value.'),
 });
 
@@ -28,7 +29,15 @@ const actionSchema = z.strictObject({
   args: z.record(z.string(), z.unknown()).optional().describe('Fixed tool arguments, such as a target repository.'),
   rowArgs: z.record(z.string(), pointer)
     .describe('Tool argument names mapped to JSON Pointers in the selected record.'),
-  resultUrlPath: pointer.describe('Path to the HTTP(S) result link in the tool response.'),
+  feedback: z.array(z.strictObject({
+    when: equalityPredicate.describe('Match a field in the tool result to the specified value.'),
+    message: z.string().trim().min(1).describe('Text shown on the result page when this rule matches.'),
+    resultUrlPath: pointer.optional().describe('Path to the optional HTTP(S) link shown when this rule matches.'),
+  })).min(1).optional().describe('Feedback rules checked in order. Only the first match is shown. Required without resultUrlPath.'),
+  resultUrlPath: pointer.optional().describe('Path to the HTTP(S) result link for actions without feedback rules.'),
+}).refine(({ feedback, resultUrlPath }) => feedback !== undefined || resultUrlPath !== undefined, {
+  path: ['feedback'],
+  message: 'Provide feedback rules or resultUrlPath.',
 });
 
 export const workbenchSchema = z.strictObject({
@@ -75,6 +84,10 @@ export function readPointer(value, path) {
   }, value);
 }
 
+function matches(value, { path, equals }) {
+  return readPointer(value, path) === equals;
+}
+
 async function readRecords(query, sources) {
   const result = await sources.read(query);
   const records = readPointer(result, query.resultPath ?? '');
@@ -84,7 +97,7 @@ async function readRecords(query, sources) {
 
   const augmentedRecords = query.rowFields ? records.map(record => ({ ...record, ...query.rowFields })) : records;
   return query.where
-    ? augmentedRecords.filter(record => readPointer(record, query.where.path) === query.where.equals)
+    ? augmentedRecords.filter(record => matches(record, query.where))
     : augmentedRecords;
 }
 
@@ -137,7 +150,14 @@ export async function runRowAction(workbench, action, rowKey, sources) {
   if (!row) return { status: 'missing-row' };
   const args = actionArgs(action, row.record);
   const result = await sources.write({ ...action, args });
-  const url = webUrl(readPointer(result, action.resultUrlPath));
+  if (result.status === 'no-reply') return result;
+  if (action.feedback) {
+    const rule = action.feedback.find(({ when }) => matches(result.value, when));
+    if (!rule) return { status: 'unconfirmed' };
+    const url = rule.resultUrlPath === undefined ? null : webUrl(readPointer(result.value, rule.resultUrlPath));
+    return { status: 'feedback', message: rule.message, url };
+  }
+  const url = webUrl(readPointer(result.value, action.resultUrlPath));
   return url ? { status: 'success', url } : { status: 'unknown' };
 }
 
