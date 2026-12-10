@@ -1,10 +1,13 @@
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { once } from 'node:events';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
 import { join } from 'node:path';
 import test from 'node:test';
 import { startCopilotBridge } from '../src/copilot.js';
 import { z } from 'zod';
-import { actionTargets, call, postAction, startRunner, startSource, writeSavedFixture } from './helpers.js';
+import { actionTargets, call, postAction, startRunner, startSource, stop, writeSavedFixture } from './helpers.js';
 
 const github = 'github-mcp-server';
 const allowComment = { WORKBENCH_COPILOT_WRITE: 'add_issue_comment' };
@@ -109,6 +112,45 @@ function commentWorkbench(source, id) {
 async function discover(client) {
   return (await call(client, 'list_source_tools')).structuredContent.sources;
 }
+
+test('source discovery reports an outdated Copilot extension while listing current connections', async t => {
+  const { client, dataDir } = await startRunner(t);
+  const socketPath = join(dataDir, 'legacy.sock');
+  const legacyBridge = createServer((request, response) => {
+    const reply = request.url === '/list'
+      ? { value: [legacySource] }
+      : { error: { message: 'The saved GitHub MCP connection is unavailable.' } };
+    response.setHeader('content-type', 'application/json');
+    response.end(JSON.stringify(reply));
+  });
+  t.after(() => stop(legacyBridge));
+  const listening = once(legacyBridge, 'listening');
+  legacyBridge.listen(socketPath);
+  await listening;
+  const endpoints = join(dataDir, 'copilot-sockets');
+  await mkdir(endpoints);
+  const endpoint = createHash('sha256').update(legacySource.session).digest('hex');
+  await writeFile(join(endpoints, endpoint), socketPath);
+
+  const { session } = fixture({ sessionId: 'current-session', account: 'current-user' });
+  const bridge = await startCopilotBridge({ session, dataDir });
+  t.after(() => bridge.close());
+
+  const listed = await discover(client);
+  assert.equal(listed.length, 2);
+  const current = listed.find(entry => entry.tools);
+  assert.match(current.label, /GitHub Copilot.*current-user/);
+  assert.ok(current.tools.some(tool => tool.name === 'list_issues'));
+  const outdated = listed.find(entry => entry.error);
+  assert.match(outdated.error, /Resume the original GitHub Copilot session.*updated.*extension/);
+  assert.deepEqual(outdated, {
+    source: { adapter: 'github-copilot', id: outdated.source.id },
+    label: 'GitHub Copilot',
+    error: outdated.error,
+  });
+  assert.match(outdated.source.id, /^[a-f0-9]{64}\.[a-f0-9]{64}$/);
+  assert.doesNotMatch(JSON.stringify(listed), /copilot-test-session|test-user/);
+});
 
 test('a legacy Copilot workbench approves the selected row and upgrades only when explicitly saved', async t => {
   const { client, dataDir, url: runnerUrl } = await startRunner(t, { env: allowComment });

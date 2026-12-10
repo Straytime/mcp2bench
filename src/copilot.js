@@ -12,13 +12,22 @@ const endpointDirectory = dataDir => join(dataDir, 'copilot-sockets');
 const digest = value => createHash('sha256').update(value).digest('hex');
 const reconnect = 'Return to the original GitHub Copilot session and check its GitHub MCP connection. To use a different connection or account, preview and save the workbench with the new source.';
 
+const reloadExtension = 'This GitHub Copilot session is using an older workbench extension. Resume the original GitHub Copilot session to load the updated extension.';
+
+export const copilotSourceReference = z.strictObject({
+  adapter: z.literal(copilotAdapter),
+  id: z.string().min(1),
+});
+
+const copilotListing = z.object({ source: copilotSourceReference, label: z.string() });
 const legacyCopilotSource = z.strictObject({
   host: z.literal(copilotAdapter),
   session: z.string().min(1),
   server: z.literal(githubMcpServer),
   account: z.string().min(1),
   accountHost: z.string().min(1),
-});
+}).transform(({ session, server, account, accountHost }) =>
+  referenceFor(digest(session), server, account, accountHost));
 
 function referenceFor(endpoint, server, account, accountHost) {
   const identity = digest(JSON.stringify([server, account, accountHost]));
@@ -27,9 +36,7 @@ function referenceFor(endpoint, server, account, accountHost) {
 
 export function normalizeLegacyCopilotSource(source) {
   const legacy = legacyCopilotSource.safeParse(source);
-  if (!legacy.success) return source;
-  const { session, server, account, accountHost } = legacy.data;
-  return referenceFor(digest(session), server, account, accountHost);
+  return legacy.success ? legacy.data : source;
 }
 
 export class CopilotRejection extends Error {}
@@ -84,7 +91,13 @@ export function createCopilotSources(dataDir) {
         if (error.code === 'ENOENT') return [];
         throw error;
       }
-      return (await Promise.all(files.map(async file => (await call(file, 'list'))?.value ?? []))).flat();
+      const listings = (await Promise.all(files.map(async file => (await call(file, 'list'))?.value ?? []))).flat();
+      return listings.flatMap(entry => {
+        const current = copilotListing.safeParse(entry);
+        if (current.success) return [current.data];
+        const legacy = legacyCopilotSource.safeParse(entry);
+        return legacy.success ? [{ source: legacy.data, label: 'GitHub Copilot', error: reloadExtension }] : [];
+      });
     },
     listTools: source => requireSource('tools', source),
     callTool: (source, { name, arguments: args }) => requireSource('call', source, { name, args }),

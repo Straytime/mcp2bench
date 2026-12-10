@@ -4,12 +4,10 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import { AjvJsonSchemaValidator } from '@modelcontextprotocol/sdk/validation/ajv';
 import { CallToolResultSchema, ErrorCode, McpError } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
-import { copilotAdapter, CopilotRejection, createCopilotSources, normalizeLegacyCopilotSource } from './copilot.js';
+import { copilotSourceReference, CopilotRejection, createCopilotSources, normalizeLegacyCopilotSource } from './copilot.js';
 
-export const sourceReference = z.union([
-  z.string().min(1),
-  z.strictObject({ adapter: z.literal(copilotAdapter), id: z.string().min(1) }),
-]).describe('Use the exact source returned by list_source_tools.');
+export const sourceReference = z.union([z.string().min(1), copilotSourceReference])
+  .describe('Use the exact source returned by list_source_tools.');
 
 export function sourceLabel(source) {
   return typeof source === 'string' ? source : 'GitHub Copilot';
@@ -103,9 +101,11 @@ export async function createSources(sourcesFile, env, dataDir) {
   return {
     async list() {
       const references = [...Object.keys(settings).map(source => ({ source })), ...await copilot.list()];
-      return Promise.all(references.map(async reference => {
+      return Promise.all(references.map(async ({ source, label, error }) => {
+        const reference = label === undefined ? { source } : { source, label };
+        if (error) return { ...reference, error };
         try {
-          const tools = await withSource(reference.source, (_, tools) => tools);
+          const tools = await withSource(source, (_, tools) => tools);
           return { ...reference, tools };
         } catch (error) {
           return { ...reference, error: error.message };
