@@ -32,7 +32,7 @@ Open the local project you want to use for the agent chat. Add the `mcp2bench` e
 ```
 
 1. Connect the service under MCP in your Cursor Dashboard. Ask the Agent to use that connector by its exact Dashboard name. The Agent passes it as `cursorConnector` to `request_source_connection`. The Agent can use the name shown in the host when it matches the Dashboard entry. [Cursor Dashboard](https://cursor.com/dashboard)
-2. If the runner needs to confirm your Cursor account, open the local connection page shared by the Agent. Choose **连接 Cursor 账号**, open the official Cursor sign-in link, and approve the account there. Return to the local page to check the connector and account.
+2. If the runner needs to confirm your Cursor account, open the local connection page shared by the Agent. Choose the option to connect your Cursor account, open the official Cursor sign-in link, and approve the account there. Return to the local page to check the connector and account.
 3. On that page, allow writes only for the tools you intend to use as row actions. When a tool lacks a read-only annotation, enable it for queries only if you have verified it is read-only. Return to the same chat and tell the Agent the source is ready.
 
 Saved workbenches use the confirmed Cursor connector and account while the runner is online. You can close the Cursor chat. If the service was configured only on the desktop or the Dashboard connector is unavailable, use the direct MCP steps below on the same connection page.
@@ -53,7 +53,7 @@ Use the `source` from `list_source_tools` in queries and actions. Connections ma
 
 Give the Agent the service’s Streamable HTTP MCP URL and open the local page returned by `request_source_connection`. When using direct access as a Cursor fallback, enter or correct the endpoint on the existing source page before authorizing it.
 
-Choose **使用服务方 OAuth 授权** and select the account and workspace on the service’s authorization page. If the service uses a Bearer token or API key, submit it in the local form. Confirm any query or write permissions on that page, then return to the same chat so the Agent can continue with the same source reference. When a saved workbench asks you to reconnect, use its link to reopen that source.
+Choose the service OAuth option and select the account and workspace on the service’s authorization page. If the service uses a Bearer token or API key, submit it in the local form. Confirm any query or write permissions on that page, then return to the same chat so the Agent can continue with the same source reference. When a saved workbench asks you to reconnect, use its link to reopen that source.
 
 ### GitHub Copilot CLI
 
@@ -216,12 +216,12 @@ The GitHub release triage example above uses action-level `resultUrlPath: "/url"
 
 ### Send text or an annotation in Cursor
 
-In a local Cursor Agent conversation, ask MCP2bench to open a saved workbench with `open_workbench`. For the GitHub example, use `release-triage` as the workbench ID. Type a message and click **交给 Agent** to send it to the conversation that opened the workbench.
+In a local Cursor Agent conversation, ask MCP2bench to open a saved workbench with `open_workbench`. For the GitHub example, use `release-triage` as the workbench ID. Type a message and use the send-to-agent button to send it to the conversation that opened the workbench.
 
-- **点选元素** lets you select a cell, row, column header, link, or filter. Check the selected label and add an optional note before sending.
-- **框选区域** lets you drag over the visible workbench and preview the cropped image. Add an optional note and send the preview, or drag again to change the selection. Cursor's agent reads the image with `read_workbench_crop`. The local runner keeps the confirmed PNG in memory for ten minutes, or until it restarts.
+- Use element selection to choose a cell, row, column header, link, or filter. Check the selected label and add an optional note before sending.
+- Use region selection to drag over the visible workbench and preview the cropped image. Add an optional note and send the preview, or drag again to change the selection. Cursor's agent reads the image with `read_workbench_crop`. The local runner keeps the confirmed PNG in memory for ten minutes, or until it restarts.
 
-Use **退出标注** or Esc to return to normal browsing. If sending fails, the workbench keeps your note and selection for retry. If the workbench cannot reach the conversation, ask the agent to reopen it by name or standalone URL.
+Use the control for exiting annotation mode or press Esc to return to normal browsing. If sending fails, the workbench keeps your note and selection for retry. If the workbench cannot reach the conversation, ask the agent to reopen it by name or standalone URL.
 
 On a workbench with a stable `rowKey`, you can also select a row and send a question, such as “What step failed?” The agent can use the configured GitHub MCP read tools to look up the selected build.
 
