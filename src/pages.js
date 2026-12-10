@@ -80,17 +80,33 @@ export function actionPage(workbench, action, result) {
       content = `<p>操作失败。请到源系统核对后再试。</p><p>${escapeHtml(result.message)}</p>`;
       break;
   }
-  return page(action.label, `${content}<p><a href="/workbenches/${workbench.id}">返回${escapeHtml(workbench.title)}</a></p>`, true);
+  return page(action.label, `${content}${reconnectLink(result.reconnectUrl)}<p><a href="/workbenches/${workbench.id}">返回${escapeHtml(workbench.title)}</a></p>`, true);
 }
 
-export function messagePage(title, message) {
-  return page(title, `<p>${escapeHtml(message)}</p>`, true);
+function reconnectLink(url) {
+  return url ? `<p><a href="${escapeHtml(url)}">重新连接来源</a></p>` : '';
 }
 
-export function sourceConnectionPage(source, { tools, error, permissionsSaved } = {}) {
+export function messagePage(title, message, reconnectUrl) {
+  return page(title, `<p>${escapeHtml(message)}</p>${reconnectLink(reconnectUrl)}`, true);
+}
+
+export function sourceConnectionPage(source, { tools, error, permissionsSaved, authorizationUrl, oauthNotice } = {}) {
   const status = tools ? '<p>已连接。返回原来的搭台对话，告诉 Agent 已完成连接。</p>' : '';
   const feedback = error ? `<p role="alert">${escapeHtml(error)}</p>` : '';
   const action = escapeHtml(sourceConnectionPath(source.source));
+  const oauth = authorizationUrl ? `
+    <p role="status">等待服务方授权。请在服务方页面选择要连接的账号和工作区。</p>
+    <p><a rel="noreferrer" href="${escapeHtml(authorizationUrl)}">打开服务方授权页</a></p>
+    <form method="post" action="${action}">
+      <input type="hidden" name="operation" value="cancel-oauth">
+      <button type="submit">取消授权</button>
+    </form>` : source.url ? `
+    <form method="post" action="${action}">
+      <input type="hidden" name="operation" value="oauth">
+      ${source.credential ? '<p>可以在服务方页面重新选择账号和工作区。授权成功后，请重新确认写入权限。</p>' : ''}
+      <button type="submit">${source.credential ? '重新进行 OAuth 授权' : '使用服务方 OAuth 授权'}</button>
+    </form>` : '';
   const writeTools = tools?.filter(canAllowWrite).map(tool => {
     const name = escapeHtml(tool.name);
     return `<li><label><input type="checkbox" name="write" value="${name}"${tool.writable ? ' checked' : ''}> ${name}</label></li>`;
@@ -107,6 +123,7 @@ export function sourceConnectionPage(source, { tools, error, permissionsSaved } 
   return page(`连接 ${source.label}`, `
     <p>MCP 地址 <code>${escapeHtml(source.url)}</code></p>
     ${status}${feedback}
+    ${oauthNotice ? `<p role="status">${escapeHtml(oauthNotice)}</p>` : ''}
     ${permissions}
     <form method="post" action="${action}">
       <p><label>凭据类型 <select name="type"><option value="bearer">Bearer 令牌</option><option value="api-key">API Key</option></select></label></p>
@@ -114,7 +131,8 @@ export function sourceConnectionPage(source, { tools, error, permissionsSaved } 
       <p><label>凭据 <input name="credential" type="password" autocomplete="off" required></label></p>
       ${source.credential ? '<p>更换凭据后，请重新确认写入权限。</p>' : ''}
       <button type="submit">${source.credential ? '验证并替换凭据' : '连接并发现工具'}</button>
-    </form>`, true);
+    </form>
+    ${oauth}`, true);
 }
 
 function cell(value, column) {

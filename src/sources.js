@@ -6,6 +6,7 @@ import { CallToolResultSchema, ErrorCode, McpError } from '@modelcontextprotocol
 import { z } from 'zod';
 import { copilotSourceReference, CopilotRejection, createCopilotSources, normalizeLegacyCopilotSource } from './copilot.js';
 import { canAllowWrite, createSourceConnectionStore } from './source-connections.js';
+import { createSourceOAuth } from './source-oauth.js';
 
 export const sourceReference = z.union([z.string().min(1), copilotSourceReference])
   .describe('Use the exact source returned by list_source_tools.');
@@ -38,6 +39,8 @@ const argsValidator = schema => new AjvJsonSchemaValidator().getValidator(schema
 export async function createSources(sourcesFile, env, dataDir, connectionUrl) {
   const copilot = createCopilotSources(dataDir);
   const connections = createSourceConnectionStore(dataDir);
+  const oauth = createSourceOAuth(connections, connectionUrl, (source, options) =>
+    withHttpSource(source, options, (_, tools) => tools));
   const copilotSettings = { write: env.WORKBENCH_COPILOT_WRITE?.split(',').map(name => name.trim()) };
   const file = sourcesFile ?? 'sources.local.json';
   let settings;
@@ -70,6 +73,14 @@ export async function createSources(sourcesFile, env, dataDir, connectionUrl) {
   async function withManagedSource(source, run) {
     const { credential } = source;
     if (!credential) throw new Error(`Source "${source.label}" needs a connection. Open ${connectionUrl(source.source)}.`);
+    if (credential.type === 'oauth') {
+      const reconnectUrl = connectionUrl(source.source);
+      return withHttpSource(source, oauth.options(source), run, () => {
+        throw Object.assign(new Error(`Source "${source.label}" could not validate OAuth. Reconnect at ${reconnectUrl}.`), {
+          reconnectUrl,
+        });
+      });
+    }
     const headers = credential.type === 'bearer'
       ? { Authorization: `Bearer ${credential.value}` }
       : { [credential.header]: credential.value };
@@ -89,7 +100,7 @@ export async function createSources(sourcesFile, env, dataDir, connectionUrl) {
     if (typeof source === 'string') {
       if (Object.hasOwn(settings, source)) return withDirectSource(source, run);
       const managed = await connections.get(source);
-      if (managed) return withManagedSource(managed, run);
+      if (managed) return connections.withConnection(source, current => withManagedSource(current, run));
       throw new Error(`Source "${source}" is not configured. Check the runner's source configuration file.`);
     }
     try {
@@ -115,7 +126,8 @@ export async function createSources(sourcesFile, env, dataDir, connectionUrl) {
     const reference = { source: record.source, label: record.label, connectionUrl: connectionUrl(record.source) };
     if (!record.credential) return { ...reference, status: 'connection_required' };
     try {
-      const tools = await withManagedSource(record, (_, tools) => tools);
+      const tools = await connections.withConnection(record.source, current =>
+        withManagedSource(current, (_, tools) => tools));
       return { ...reference, status: 'ready', tools };
     } catch (error) {
       return { ...reference, status: 'connection_required', error: error.message };
@@ -124,21 +136,27 @@ export async function createSources(sourcesFile, env, dataDir, connectionUrl) {
 
   return {
     connection: connections.get,
+    oauth,
     reserveConnection: connections.reserve,
     describeConnection,
-    async completeConnection(source, credential) {
-      const record = { ...source, credential, read: [], write: [] };
-      const tools = await withManagedSource(record, (_, tools) => tools);
-      await connections.save(record);
-      return tools;
+    completeConnection(source, credential) {
+      return connections.withConnection(source.source, async current => {
+        const record = { ...current, credential, read: [], write: [] };
+        const tools = await withManagedSource(record, (_, tools) => tools);
+        await connections.save(record);
+        oauth.cancel(source.source);
+        return tools;
+      });
     },
-    async allowWrites(source, write) {
-      const tools = await withManagedSource(source, (_, tools) => tools);
-      const available = new Set(tools.filter(canAllowWrite).map(tool => tool.name));
-      if (!write.every(name => available.has(name))) throw new Error('只能勾选来源提供的写入工具。');
-      const record = { ...source, write };
-      await connections.save(record);
-      return describeTools(tools, record);
+    allowWrites(source, write) {
+      return connections.withConnection(source.source, async current => {
+        const tools = await withManagedSource(current, (_, tools) => tools);
+        const available = new Set(tools.filter(canAllowWrite).map(tool => tool.name));
+        if (!write.every(name => available.has(name))) throw new Error('只能勾选来源提供的写入工具。');
+        const record = { ...current, write };
+        await connections.save(record);
+        return describeTools(tools, record);
+      });
     },
     async list() {
       const references = [...Object.keys(settings).map(source => ({ source })), ...await copilot.list()];

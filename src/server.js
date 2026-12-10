@@ -41,9 +41,25 @@ export async function createRunner({ dataDir = '.workbench', sourcesFile, env = 
     }
 
     try {
+      const oauthCallback = pathname.match(/^\/sources\/([^/]+)\/oauth\/callback$/);
+      if (oauthCallback) {
+        if (request.method !== 'GET') {
+          response.writeHead(405, { allow: 'GET' }).end();
+          return;
+        }
+        const source = await sources.connection(oauthCallback[1]);
+        if (!source) {
+          sendPage(response, 404, messagePage('找不到来源', '请在原来的搭台对话中重新请求连接。'));
+          return;
+        }
+        const result = await sources.oauth.finish(source.source, searchParams);
+        redirectToConnection(response, source.source, result);
+        return;
+      }
+
       const connectionMatch = pathname.match(/^\/sources\/([^/]+)\/connect$/);
       if (connectionMatch) {
-        await handleSourceConnection(request, response, sources, connectionMatch[1]);
+        await handleSourceConnection(request, response, sources, connectionMatch[1], searchParams);
         return;
       }
 
@@ -68,7 +84,7 @@ export async function createRunner({ dataDir = '.workbench', sourcesFile, env = 
         const action = workbench?.actions?.find(({ id }) => id === actionId);
         if (action) {
           const result = await runRowAction(workbench, action, searchParams.get('row'), sources)
-            .catch(error => ({ status: 'failed', message: error.message }));
+            .catch(error => ({ status: 'failed', message: error.message, reconnectUrl: error.reconnectUrl }));
           const status = {
             success: 200, feedback: 200, unconfirmed: 200,
             'missing-row': 409, failed: 502, 'no-reply': 502, unknown: 502,
@@ -89,7 +105,7 @@ export async function createRunner({ dataDir = '.workbench', sourcesFile, env = 
 
       sendPage(response, 404, messagePage('找不到工作台', '可以从首页打开已保存的工作台。'));
     } catch (error) {
-      sendPage(response, 502, messagePage('工作台暂时无法加载', error.message));
+      sendPage(response, 502, messagePage('工作台暂时无法加载', error.message, error.reconnectUrl));
     }
   });
   return server;
@@ -99,7 +115,21 @@ function runnerUrl(port) {
   return 'http://127.0.0.1' + (port === 80 ? '' : ':' + port);
 }
 
-async function handleSourceConnection(request, response, sources, reference) {
+const oauthNotices = Object.freeze({
+  cancelled: 'OAuth 授权已取消。可以重新授权，或返回原来的搭台对话。',
+  failed: 'OAuth 授权失败。请检查服务方的账号和授权范围，再试一次。',
+  invalid: '这次 OAuth 授权已失效。请使用当前授权链接，或重新授权。',
+});
+
+function redirectToConnection(response, source, result) {
+  response.writeHead(303, {
+    'cache-control': 'no-store',
+    'referrer-policy': 'no-referrer',
+    location: sourceConnectionPath(source) + '?oauth=' + result,
+  }).end();
+}
+
+async function handleSourceConnection(request, response, sources, reference, searchParams) {
   const source = await sources.connection(reference);
   if (!source) {
     sendPage(response, 404, messagePage('找不到来源', '请在原来的搭台对话中重新请求连接。'));
@@ -107,7 +137,11 @@ async function handleSourceConnection(request, response, sources, reference) {
   }
   if (request.method === 'GET') {
     const current = await sources.describeConnection(source);
-    sendPage(response, 200, sourceConnectionPage(source, current));
+    const outcome = searchParams.get('oauth');
+    const oauthNotice = Object.hasOwn(oauthNotices, outcome) ? oauthNotices[outcome] : undefined;
+    sendPage(response, 200, sourceConnectionPage(source, {
+      ...current, oauthNotice, authorizationUrl: sources.oauth.authorizationUrl(reference),
+    }));
     return;
   }
   if (request.method !== 'POST') {
@@ -120,7 +154,18 @@ async function handleSourceConnection(request, response, sources, reference) {
   }
   const fields = await readConnectionForm(request);
   try {
-    if (fields?.get('operation') === 'permissions') {
+    const operation = fields?.get('operation');
+    if (operation === 'oauth') {
+      const authorizationUrl = await sources.oauth.start(reference);
+      sendPage(response, 200, sourceConnectionPage(source, { authorizationUrl }));
+      return;
+    }
+    if (operation === 'cancel-oauth') {
+      sources.oauth.cancel(reference);
+      redirectToConnection(response, reference, 'cancelled');
+      return;
+    }
+    if (operation === 'permissions') {
       const tools = await sources.allowWrites(source, fields.getAll('write'));
       sendPage(response, 200, sourceConnectionPage(source, { tools, permissionsSaved: true }));
       return;

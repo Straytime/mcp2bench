@@ -20,6 +20,7 @@ export const canAllowWrite = tool => tool.annotations?.readOnlyHint !== true;
 export function createSourceConnectionStore(dataDir) {
   const directory = join(dataDir, 'source-connections');
   const filename = source => join(directory, source + '.json');
+  const operations = new Map();
 
   async function get(source) {
     if (!sourceId.test(source)) return null;
@@ -61,5 +62,18 @@ export function createSourceConnectionStore(dataDir) {
     return record;
   }
 
-  return { get, list, save, reserve };
+  async function withConnection(source, run) {
+    // An OAuth refresh can rotate the source's refresh token.
+    const previous = operations.get(source) ?? Promise.resolve();
+    const task = previous.then(async () => run(await get(source)));
+    const settled = task.catch(() => {});
+    operations.set(source, settled);
+    try {
+      return await task;
+    } finally {
+      if (operations.get(source) === settled) operations.delete(source);
+    }
+  }
+
+  return { get, list, save, reserve, withConnection };
 }
