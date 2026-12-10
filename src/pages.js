@@ -1,4 +1,5 @@
 import { readPointer, webUrl } from './workbenches.js';
+import { canAllowRead, canAllowWrite, canEditEndpoint, sourceConnectionPath } from './source-connections.js';
 
 const escapedCharacters = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
 
@@ -79,11 +80,85 @@ export function actionPage(workbench, action, result) {
       content = `<p>操作失败。请到源系统核对后再试。</p><p>${escapeHtml(result.message)}</p>`;
       break;
   }
-  return page(action.label, `${content}<p><a href="/workbenches/${workbench.id}">返回${escapeHtml(workbench.title)}</a></p>`, true);
+  return page(action.label, `${content}${reconnectLink(result.reconnectUrl)}<p><a href="/workbenches/${workbench.id}">返回${escapeHtml(workbench.title)}</a></p>`, true);
 }
 
-export function messagePage(title, message) {
-  return page(title, `<p>${escapeHtml(message)}</p>`, true);
+function reconnectLink(url) {
+  return url ? `<p><a href="${escapeHtml(url)}">重新连接来源</a></p>` : '';
+}
+
+export function messagePage(title, message, reconnectUrl) {
+  return page(title, `<p>${escapeHtml(message)}</p>${reconnectLink(reconnectUrl)}`, true);
+}
+
+const connectionMethods = { cursor: 'Cursor 账号', oauth: 'OAuth', bearer: 'Bearer 令牌', 'api-key': 'API Key' };
+
+export function sourceConnectionPage(source, { tools, error, permissionsSaved, authorizationUrl, oauthNotice, cursorLoginUrl, cursorLoginError } = {}) {
+  const status = tools ? '<p>已连接。返回原来的搭台对话，告诉 Agent 已完成连接。</p>' : '';
+  const feedback = error || cursorLoginError ? `<p role="alert">${escapeHtml(cursorLoginError ?? error)}</p>` : '';
+  const action = escapeHtml(sourceConnectionPath(source.source));
+  const connector = source.cursorConnector ? `<p>Cursor 连接器 <strong>${escapeHtml(source.cursorConnector)}</strong></p>` : '';
+  const { credential } = source;
+  const account = credential?.type === 'cursor' ? credential.account : null;
+  const method = credential ? `<p>当前连接方式 <strong>${connectionMethods[credential.type]}</strong></p>` : '';
+  const identity = account ? `<p>Cursor 账号 <strong>${escapeHtml(String(account.email ?? account.id))}</strong></p>` : '';
+  const endpoint = canEditEndpoint(source) ? `<form method="post" action="${action}">
+    <p><label>直连 MCP 地址 <input name="url" type="url" value="${escapeHtml(source.url ?? '')}" required></label></p>
+    <button name="operation" value="endpoint">确认直连地址</button>
+  </form>` : source.url ? `<p>MCP 地址 <code>${escapeHtml(source.url)}</code></p>` : '';
+  const signIn = !source.cursorConnector ? '' : cursorLoginUrl ? `
+    <p><a href="${escapeHtml(cursorLoginUrl)}" target="_blank" rel="noreferrer">打开 Cursor 官方页面确认账号</a></p>
+    <p>完成账号确认后，<a href="${action}">回到这里检查连接</a>。</p>
+    <form method="post" action="${action}">
+      <button name="operation" value="cursor-cancel">取消账号确认</button>
+    </form>` : `
+    <form method="post" action="${action}">
+      <button name="operation" value="cursor">${account ? '重新连接 Cursor 账号' : '连接 Cursor 账号'}</button>
+    </form>`;
+  const oauth = authorizationUrl ? `
+    <p role="status">等待服务方授权。请在服务方页面选择要连接的账号和工作区。</p>
+    <p><a rel="noreferrer" href="${escapeHtml(authorizationUrl)}">打开服务方授权页</a></p>
+    <form method="post" action="${action}">
+      <input type="hidden" name="operation" value="cancel-oauth">
+      <button type="submit">取消授权</button>
+    </form>` : source.url ? `
+    <form method="post" action="${action}">
+      <input type="hidden" name="operation" value="oauth">
+      ${credential ? '<p>可以在服务方页面选择账号和工作区。授权成功后，请重新确认工具权限。</p>' : ''}
+      <button type="submit">${credential?.type === 'oauth' ? '重新进行 OAuth 授权' : '使用服务方 OAuth 授权'}</button>
+    </form>` : '';
+  const readTools = permissionChoices(tools, canAllowRead, 'read', 'readable');
+  const writeTools = permissionChoices(tools, canAllowWrite, 'write', 'writable');
+  const permissions = readTools || writeTools ? `
+    <form method="post" action="${action}">
+      <input type="hidden" name="operation" value="permissions">
+      ${readTools ? `<fieldset><legend>允许工作台查询的未标注工具</legend>
+        <p>请仅勾选你已确认不会修改数据的工具。</p><ul>${readTools}</ul></fieldset>` : ''}
+      ${writeTools ? `<fieldset><legend>允许工作台使用的写入工具</legend><ul>${writeTools}</ul></fieldset>` : ''}
+      <button type="submit">保存权限</button>
+      ${permissionsSaved ? '<p role="status">已保存工具权限。</p>' : ''}
+    </form>` : '';
+  return page(`连接 ${source.label}`, `
+    ${connector}${method}${identity}${endpoint}
+    ${status}${feedback}
+    ${signIn}
+    ${oauthNotice ? `<p role="status">${escapeHtml(oauthNotice)}</p>` : ''}
+    ${permissions}
+    ${source.url ? `<form method="post" action="${action}">
+      <p><label>凭据类型 <select name="type"><option value="bearer">Bearer 令牌</option><option value="api-key">API Key</option></select></label></p>
+      <p><label>API Key 请求头 <input name="header" value="X-API-Key"></label></p>
+      <p><label>凭据 <input name="credential" type="password" autocomplete="off" required></label></p>
+      ${credential ? '<p>更换凭据后，请重新确认工具权限。</p>' : ''}
+      <button type="submit">${credential ? '验证并替换凭据' : '连接并发现工具'}</button>
+    </form>` : ''}
+    ${oauth}`, true);
+}
+
+function permissionChoices(tools, canAllow, field, permission) {
+  return tools?.filter(canAllow).map(tool => {
+    const name = escapeHtml(tool.name);
+    return `<li><label><input type="checkbox" name="${field}" value="${name}"${tool[permission] ? ' checked' : ''}> ${name}</label></li>`;
+  }).join('');
 }
 
 function cell(value, column) {

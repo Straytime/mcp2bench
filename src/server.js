@@ -2,17 +2,19 @@ import { createServer } from 'node:http';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { z } from 'zod';
-import { actionPage, homePage, messagePage, tablePage } from './pages.js';
+import { actionPage, homePage, messagePage, sourceConnectionPage, tablePage } from './pages.js';
+import { sourceConnectionPath, sourceConnectionRequest, sourceEndpoint } from './source-connections.js';
 import { createSources, sourceReference } from './sources.js';
 import { registerWorkbenchApp } from './workbench-app.js';
 import { createWorkbenchStore, identifier, previewWorkbench, readTable, runRowAction, workbenchSchema } from './workbenches.js';
 
-export async function createRunner({ dataDir = '.workbench', sourcesFile, env = process.env } = {}) {
-  const sources = await createSources(sourcesFile, env, dataDir);
+export async function createRunner({ dataDir = '.workbench', sourcesFile, env = process.env, cursorSdk } = {}) {
+  const sources = await createSources(sourcesFile, env, dataDir, source =>
+    runnerUrl(server.address().port) + sourceConnectionPath(source), cursorSdk);
   const store = createWorkbenchStore(dataDir);
   const crops = new Map();
 
-  return createServer(async (request, response) => {
+  const server = createServer(async (request, response) => {
     const port = request.socket.localPort;
     const host = request.headers.host;
     const origin = request.headers.origin;
@@ -22,7 +24,7 @@ export async function createRunner({ dataDir = '.workbench', sourcesFile, env = 
       return;
     }
 
-    const baseUrl = 'http://127.0.0.1' + (port === 80 ? '' : ':' + port);
+    const baseUrl = runnerUrl(port);
     const { pathname, searchParams } = new URL(request.url, baseUrl);
     if (pathname === '/mcp') {
       if (request.method !== 'POST') {
@@ -39,6 +41,28 @@ export async function createRunner({ dataDir = '.workbench', sourcesFile, env = 
     }
 
     try {
+      const oauthCallback = pathname.match(/^\/sources\/([^/]+)\/oauth\/callback$/);
+      if (oauthCallback) {
+        if (request.method !== 'GET') {
+          response.writeHead(405, { allow: 'GET' }).end();
+          return;
+        }
+        const source = await sources.connection(oauthCallback[1]);
+        if (!source) {
+          sendPage(response, 404, messagePage('找不到来源', '请在原来的搭台对话中重新请求连接。'));
+          return;
+        }
+        const result = await sources.oauth.finish(source.source, searchParams);
+        redirectToConnection(response, source.source, result);
+        return;
+      }
+
+      const connectionMatch = pathname.match(/^\/sources\/([^/]+)\/connect$/);
+      if (connectionMatch) {
+        await handleSourceConnection(request, response, sources, connectionMatch[1], searchParams);
+        return;
+      }
+
       if (request.method === 'GET' && pathname === '/') {
         sendPage(response, 200, homePage(await store.list()));
         return;
@@ -60,7 +84,7 @@ export async function createRunner({ dataDir = '.workbench', sourcesFile, env = 
         const action = workbench?.actions?.find(({ id }) => id === actionId);
         if (action) {
           const result = await runRowAction(workbench, action, searchParams.get('row'), sources)
-            .catch(error => ({ status: 'failed', message: error.message }));
+            .catch(error => ({ status: 'failed', message: error.message, reconnectUrl: error.reconnectUrl }));
           const status = {
             success: 200, feedback: 200, unconfirmed: 200,
             'missing-row': 409, failed: 502, 'no-reply': 502, unknown: 502,
@@ -81,20 +105,139 @@ export async function createRunner({ dataDir = '.workbench', sourcesFile, env = 
 
       sendPage(response, 404, messagePage('找不到工作台', '可以从首页打开已保存的工作台。'));
     } catch (error) {
-      sendPage(response, 502, messagePage('工作台暂时无法加载', error.message));
+      sendPage(response, 502, messagePage('工作台暂时无法加载', error.message, error.reconnectUrl));
     }
   });
+  server.on('close', () => void sources.close());
+  return server;
+}
+
+function runnerUrl(port) {
+  return 'http://127.0.0.1' + (port === 80 ? '' : ':' + port);
+}
+
+const oauthNotices = Object.freeze({
+  cancelled: 'OAuth 授权已取消。可以重新授权，或返回原来的搭台对话。',
+  failed: 'OAuth 授权失败。请检查服务方的账号和授权范围，再试一次。',
+  invalid: '这次 OAuth 授权已失效。请使用当前授权链接，或重新授权。',
+});
+
+function redirectToConnection(response, source, result) {
+  response.writeHead(303, {
+    'cache-control': 'no-store',
+    'referrer-policy': 'no-referrer',
+    location: sourceConnectionPath(source) + '?oauth=' + result,
+  }).end();
+}
+
+async function handleSourceConnection(request, response, sources, reference, searchParams) {
+  const source = await sources.connection(reference);
+  if (!source) {
+    sendPage(response, 404, messagePage('找不到来源', '请在原来的搭台对话中重新请求连接。'));
+    return;
+  }
+  if (request.method === 'GET') {
+    const current = await sources.connectionPageState(source);
+    const outcome = searchParams.get('oauth');
+    const oauthNotice = Object.hasOwn(oauthNotices, outcome) ? oauthNotices[outcome] : undefined;
+    sendPage(response, 200, sourceConnectionPage(source, { ...current, oauthNotice }));
+    return;
+  }
+  if (request.method !== 'POST') {
+    response.writeHead(405, { allow: 'GET, POST' }).end();
+    return;
+  }
+  if (request.headers.origin !== 'http://' + request.headers.host) {
+    response.writeHead(403).end('Open the local connection page to submit credentials.');
+    return;
+  }
+  const fields = await readConnectionForm(request);
+  try {
+    const operation = fields?.get('operation');
+    if (operation === 'cursor' || operation === 'cursor-cancel' || operation === 'endpoint') {
+      if (operation === 'cursor') {
+        await sources.startCursorLogin(source);
+        sources.oauth.cancel(reference);
+      }
+      if (operation === 'cursor-cancel') sources.cancelCursorLogin(reference);
+      if (operation === 'endpoint') {
+        const endpoint = sourceEndpoint.safeParse(fields.get('url')?.trim());
+        if (!endpoint.success) {
+          sendPage(response, 400, sourceConnectionPage(source, { error: '请输入不含凭据或片段的 MCP 地址。' }));
+          return;
+        }
+        await sources.setSourceEndpoint(source, endpoint.data);
+      }
+      const updated = await sources.connection(reference);
+      sendPage(response, 200, sourceConnectionPage(updated, await sources.connectionPageState(updated)));
+      return;
+    }
+    if (operation === 'oauth') {
+      const authorizationUrl = await sources.oauth.start(reference);
+      sources.cancelCursorLogin(reference);
+      sendPage(response, 200, sourceConnectionPage(source, { authorizationUrl }));
+      return;
+    }
+    if (operation === 'cancel-oauth') {
+      sources.oauth.cancel(reference);
+      redirectToConnection(response, reference, 'cancelled');
+      return;
+    }
+    if (operation === 'permissions') {
+      const tools = await sources.setToolPermissions(source, { read: fields.getAll('read'), write: fields.getAll('write') });
+      sendPage(response, 200, sourceConnectionPage(source, { tools, permissionsSaved: true }));
+      return;
+    }
+    const credential = fields && manualCredential(fields);
+    if (!credential) {
+      sendPage(response, 400, sourceConnectionPage(source, { error: '请检查凭据类型、请求头和凭据，再试一次。' }));
+      return;
+    }
+    const tools = await sources.completeConnection(source, credential);
+    sendPage(response, 200, sourceConnectionPage({ ...source, credential }, { tools }));
+  } catch (error) {
+    const retry = source.credential ? '此次尝试未更改原连接。' : '请检查凭据或 MCP 地址后重试。';
+    sendPage(response, 502, sourceConnectionPage(source, { error: `${error.message} ${retry}` }));
+  }
+}
+
+async function readConnectionForm(request) {
+  let body = '';
+  request.setEncoding('utf8');
+  for await (const chunk of request.iterator({ destroyOnReturn: false })) {
+    body += chunk;
+    if (body.length > 16_384) return null;
+  }
+  return new URLSearchParams(body);
+}
+
+function manualCredential(fields) {
+  const type = fields.get('type');
+  const value = fields.get('credential')?.trim();
+  const header = fields.get('header')?.trim() || 'X-API-Key';
+  if (!value || !['bearer', 'api-key'].includes(type)) return null;
+  try {
+    new Headers([[type === 'bearer' ? 'Authorization' : header, value]]);
+  } catch {
+    return null;
+  }
+  return type === 'bearer' ? { type, value } : { type, header, value };
 }
 
 function createWorkbenchMcp({ sources, store, baseUrl, crops }) {
   const mcp = new McpServer({ name: 'mcp2bench', version: '0.1.0' }, {
-    instructions: 'To build a workbench, list external tools, preview a source read, map the returned records into columns, preview the draft, then save and share its web address. Use writable tools only as row actions on saved workbenches.',
+    instructions: 'To build a workbench, list external tools, preview a source read, map the returned records into columns, preview the draft, then save and share its web address. If a source needs a connection or tool permissions, share its local connection URL. Ask the user to return to the same task after connecting and reuse the same source reference. Ask the user to enable only verified read-only tools for queries when annotations are missing. Use writable tools only as row actions on saved workbenches.',
   });
   const summary = ({ id, title }) => ({ id, title, url: `${baseUrl}/workbenches/${id}` });
 
   registerTool(mcp, 'list_source_tools', 'List configured external MCP sources and their advertised tools or connection errors.', {}, async () => ({
     sources: await sources.list(),
   }));
+  registerTool(mcp, 'request_source_connection', 'Select a Cursor account MCP by its exact Dashboard connector name. Use the name shown in the host when it matches the Dashboard entry, or ask the user for that name. Reserve a remote Streamable HTTP URL for a direct connection or as a fallback on the same Cursor source. Reopen an existing source by its reference. Share the local connection page for sign-in, credentials, or tool permissions.', sourceConnectionRequest, async inputs => {
+    const source = inputs.source ? await sources.connection(inputs.source) : await sources.reserveConnection(inputs);
+    if (!source) throw new Error(`Source "${inputs.source}" was not reserved by the runner.`);
+    return sources.describeConnection(source);
+  }, { readOnlyHint: false });
   registerTool(mcp, 'preview_source_tool', 'Call an advertised read-only external tool and inspect the result for field mapping.', {
     source: sourceReference,
     tool: z.string(),

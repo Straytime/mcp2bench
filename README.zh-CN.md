@@ -2,11 +2,11 @@
 
 [English](README.md)
 
-MCP2bench 把 MCP 工具组织成可在浏览器里反复打开和操作的本机工作台。在 Agent 中交代需求，预览真实数据，再保存为独立地址。运行器在线时可从网页继续使用工作台。使用宿主已有连接的工作台还需要对应的宿主会话在线。
+MCP2bench 把 MCP 工具组织成可在浏览器里反复打开和操作的本机工作台。在 Agent 中交代需求，预览真实数据，再保存为独立地址。运行器在线时可从网页继续使用工作台。使用 GitHub Copilot 连接的工作台还需要原 Copilot 会话在线。
 
 ## 启动并接入宿主
 
-需要 Node.js 22 或更新版本。在项目目录安装依赖并启动运行器。
+需要 Node.js 22.13 或更新版本。在项目目录安装依赖并启动运行器。
 
 ```sh
 npm ci
@@ -15,7 +15,7 @@ npm start
 
 [打开本机首页](http://127.0.0.1:4321/)查看已保存的工作台。首次启动时列表为空。
 
-Agent 通过 Streamable HTTP 接入 `http://127.0.0.1:4321/mcp`。运行器可以直接连接外部 MCP，也可以通过在线宿主调用外部 MCP。
+Agent 通过 Streamable HTTP 接入 `http://127.0.0.1:4321/mcp`。运行器可以通过 Cursor 账号、直连或在线的 Copilot 会话调用外部 MCP。
 
 ### Cursor
 
@@ -29,6 +29,12 @@ Agent 通过 Streamable HTTP 接入 `http://127.0.0.1:4321/mcp`。运行器可�
 }
 ```
 
+1. 先在 Cursor Dashboard 的 MCP 设置中连接服务，再请 Agent 按 Dashboard 中的准确名称使用该连接器。Agent 调用 `request_source_connection`，把名称传给 `cursorConnector`。宿主显示的名称与 Dashboard 一致时，可以直接使用。[Cursor Dashboard](https://cursor.com/dashboard)
+2. 如果运行器需要确认账号，打开 Agent 给你的本机连接页，点击「连接 Cursor 账号」。打开 Cursor 官方页面并确认账号，再回到本机连接页核对连接器和账号。
+3. 在本机连接页仅允许工作台动作需要的写入工具。工具没有标注读写类型时，只勾选已确认不会修改数据的查询工具。回到原搭台对话，请 Agent 继续。
+
+工作台沿用已确认的 Cursor 连接器和账号。运行器保持在线即可使用，搭台对话可以关闭。如果服务只配置在桌面端，或 Dashboard 连接器不可用，在同一个来源连接页按下面的步骤直连 MCP。
+
 ### Codex
 
 注册运行器后重新加载 MCP 配置，或开启新对话。
@@ -39,7 +45,13 @@ codex mcp add mcp2bench --url http://127.0.0.1:4321/mcp
 
 Agent 用 `list_source_tools` 找到运行器能调用的工具，用 `preview_source_tool` 查看真实返回，再调用 `preview_workbench_draft` 和 `save_workbench`。宿主提示确认时，允许这次保存。保存后的地址可以直接在浏览器打开，也可以用 `list_workbenches` 找回。
 
-查询和动作都使用 `list_source_tools` 返回的 `source`。直连 HTTP MCP 使用配置中的连接名，例如 `"openai-docs"`。在独立网页读取数据或执行行操作时，运行器沿用该连接的授权。Copilot 使用由 `adapter` 和 `id` 组成的不透明引用，绑定选定的连接和账号。
+查询和动作都使用 `list_source_tools` 返回的 `source`。通过本机连接页接入的服务使用保存的来源引用。在 `sources.local.json` 中配置的 HTTP MCP 使用配置中的名称，例如 `"openai-docs"`。Copilot 使用由 `adapter` 和 `id` 组成的不透明引用，绑定选定的连接和账号。
+
+### 直连远程 MCP
+
+把服务的 Streamable HTTP MCP 地址告诉 Agent，打开 `request_source_connection` 返回的本机连接页。如果是从 Cursor 改用直连，在原来源的连接页填写或修正 MCP 地址，再授权。
+
+点击「使用服务方 OAuth 授权」，在服务方页面选择账号和工作区。如果服务使用 Bearer 令牌或 API Key，在本机表单提交。在连接页确认查询或写入权限，再回到原搭台对话，让 Agent 沿用同一个来源继续。已保存的工作台提示需要重连时，可直接打开页面上的重连链接。
 
 ### GitHub Copilot CLI
 
@@ -221,7 +233,7 @@ copilot --experimental --add-github-mcp-tool=list_issues \
 
 | 环境变量 | 用途 |
 | --- | --- |
-| `WORKBENCH_DATA_DIR` | 保存工作台定义，默认 `.workbench/`。 |
+| `WORKBENCH_DATA_DIR` | 保存工作台定义和连接，默认 `.workbench/`。 |
 | `WORKBENCH_PORT` | 设置网页和 MCP 端口，默认 `4321`。 |
 | `WORKBENCH_SOURCES` | 指定连接配置文件，默认 `sources.local.json`。 |
 

@@ -46,7 +46,9 @@ node "$probe_dir/probe-copilot-mcp.mjs" "$repository" "$issue" "$created_at"
 
 ## Cursor
 
-本机 Cursor 3.30.14（构建 `5f54c81`）的扩展 API 提供 MCP 注册和注销。同机 Grok CLI 1.0.34 的 `grok mcp --help` 提供连接配置和诊断命令。TypeScript SDK 的 `settingSources` 可以加载本机 OAuth，但会启动独立 Agent，公开方法通过模型回合使用工具。没有找到能让运行器直接列出和调用当前 Cursor 工作区已授权工具的公开接口。[扩展 API](https://docs.grok.com/build/agents-window/extension-api) · [TypeScript SDK](https://docs.grok.com/build/agents-window/sdk/typescript#what-gets-loaded)
+2026-12-09 的探针检查了 Cursor 3.30.14（构建 `5f54c81`）、Grok CLI 1.0.34 和当时 TypeScript SDK 的 `settingSources`。公开入口能注册 MCP，或启动独立 Agent 通过模型回合调用工具。仅配置在 Cursor 桌面工作区的连接仍需由运行器单独接入。[扩展 API](https://docs.grok.com/build/agents-window/extension-api) · [TypeScript SDK](https://docs.grok.com/build/agents-window/sdk/typescript#what-gets-loaded)
+
+2026-12-10 通过 Cursor 官方页面确认账号后，运行器按 Dashboard 名称发现该账号已连接的 Notion 工具，无需再次进行 Notion 授权。工作台完成预览和保存，在独立 Chrome 页面通过已允许的行操作创建了一条私有子页面，写入无需模型回合。另一路 Notion 直连 OAuth 授权成功，独立读取核对了新页面和父页面。[接入步骤](../README.zh-CN.md#cursor)
 
 ## Codex
 

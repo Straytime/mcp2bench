@@ -36,12 +36,12 @@ export async function writeSavedFixture(dataDir, workbench) {
   return filename;
 }
 
-export async function startRunner(t, { dataDir, sources, env = {}, port } = {}) {
+export async function startRunner(t, { dataDir, sources, env = {}, port, cursorSdk } = {}) {
   dataDir ??= await fixtureDirectory(t);
   const sourcesFile = join(dataDir, 'sources.json');
   await writeFile(sourcesFile, JSON.stringify(sources ?? {}));
 
-  const server = await createRunner({ dataDir, sourcesFile, env });
+  const server = await createRunner({ dataDir, sourcesFile, env, cursorSdk });
   const url = await listen(t, server, port);
   const client = new Client({ name: 'test-host', version: '1.0.0' });
   await client.connect(new StreamableHTTPClientTransport(new URL('/mcp', url)));
@@ -49,22 +49,35 @@ export async function startRunner(t, { dataDir, sources, env = {}, port } = {}) 
   return { client, url, server, dataDir };
 }
 
-export async function startSource(t, registerTools, { token } = {}) {
+export async function startSource(t, registerTools, { token, apiKey, rejectCall } = {}) {
   const server = createServer(async (request, response) => {
     if (request.method !== 'POST') {
       response.writeHead(405).end();
       return;
     }
-    if (token && request.headers.authorization !== `Bearer ${token}`) {
-      response.writeHead(401).end();
+    if (token && request.headers.authorization !== `Bearer ${token}` ||
+        apiKey && request.headers[apiKey.header] !== apiKey.value) {
+      const rejected = token ? request.headers.authorization : request.headers[apiKey.header];
+      response.writeHead(401).end('Invalid credential ' + rejected);
       return;
+    }
+    let message;
+    if (rejectCall) {
+      const chunks = [];
+      for await (const chunk of request) chunks.push(chunk);
+      message = JSON.parse(Buffer.concat(chunks).toString());
+      const status = rejectCall(message);
+      if (status) {
+        response.writeHead(status).end('Authorization rejected');
+        return;
+      }
     }
     const mcp = new McpServer({ name: 'test-source', version: '1.0.0' });
     registerTools(mcp, () => response.destroy());
     const transport = new StreamableHTTPServerTransport({ enableJsonResponse: true });
     response.on('close', () => void mcp.close());
     await mcp.connect(transport);
-    await transport.handleRequest(request, response);
+    await transport.handleRequest(request, response, message);
   });
   return new URL('/mcp', await listen(t, server)).href;
 }
