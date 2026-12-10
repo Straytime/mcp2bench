@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import test from 'node:test';
 import { startCopilotBridge } from '../src/copilot.js';
 import { z } from 'zod';
@@ -6,12 +8,11 @@ import { actionTargets, call, postAction, startRunner, startSource } from './hel
 
 const github = 'github-mcp-server';
 const allowComment = { WORKBENCH_COPILOT_WRITE: 'add_issue_comment' };
-const source = {
-  host: 'github-copilot', session: 'copilot-test-session', server: github,
-  account: 'test-user', accountHost: 'https://github.com',
-};
 
-function fixture({ sessionId = source.session, account = source.account, respondToComment = add => add(), unrelatedServerOffline = false } = {}) {
+function fixture({
+  sessionId = 'copilot-test-session', account = 'test-user', accountHost = 'https://github.com',
+  respondToComment = add => add(), unrelatedServerOffline = false,
+} = {}) {
   let title = 'Original private issue';
   let issueNumber = 2;
   let activeSource = 'builtin';
@@ -20,7 +21,7 @@ function fixture({ sessionId = source.session, account = source.account, respond
   const session = {
     sessionId,
     rpc: {
-      gitHubAuth: { async getStatus() { return { isAuthenticated: true, login: account, host: source.accountHost }; } },
+      gitHubAuth: { async getStatus() { return { isAuthenticated: true, login: account, host: accountHost }; } },
       mcp: {
         async list() {
           if (unrelatedServerOffline) throw new Error('An unrelated MCP server could not start');
@@ -53,7 +54,7 @@ function fixture({ sessionId = source.session, account = source.account, respond
             const { issue_number, body } = request.arguments;
             return respondToComment(() => {
               comments[issue_number].push(body);
-              return { content: [], structuredContent: { commented: true, url: 'https://example.test/issues/2#comment-3' } };
+              return { content: [], structuredContent: { commented: true, url: `https://example.test/issues/${issue_number}#comment-3` } };
             });
           }
           const issues = [{ number: issueNumber, title }];
@@ -71,44 +72,64 @@ function fixture({ sessionId = source.session, account = source.account, respond
   };
 }
 
-const query = { source, tool: 'list_issues', args: { repo: 'owner/private' }, resultPath: '/issues' };
-const workbench = {
-  id: 'private-issues',
-  title: 'Private issues',
-  query,
-  rowKey: '/number',
-  columns: [{ label: 'Title', path: '/title' }],
-};
+function issuesWorkbench(source, id = 'private-issues') {
+  return {
+    id,
+    title: 'Private issues',
+    query: { source, tool: 'list_issues', args: { repo: 'owner/private' }, resultPath: '/issues' },
+    rowKey: '/number',
+    columns: [{ label: 'Title', path: '/title' }],
+  };
+}
 
-const commentWorkbench = {
-  ...workbench,
-  query: { ...query, args: { repo: 'owner/comment-test' } },
-  actions: [{
-    id: 'comment',
-    label: 'Add comment',
-    source,
-    tool: 'add_issue_comment',
-    args: { repo: 'owner/comment-test', body: 'Reviewed from workbench' },
-    rowArgs: { issue_number: '/number' },
-    feedback: [{ when: { path: '/commented', equals: true }, message: 'Comment added', resultUrlPath: '/url' }],
-  }],
-};
+function commentWorkbench(source, id) {
+  const workbench = issuesWorkbench(source, id);
+  return {
+    ...workbench,
+    query: { ...workbench.query, args: { repo: 'owner/comment-test' } },
+    actions: [{
+      id: 'comment',
+      label: 'Add comment',
+      source,
+      tool: 'add_issue_comment',
+      args: { repo: 'owner/comment-test', body: 'Reviewed from workbench' },
+      rowArgs: { issue_number: '/number' },
+      feedback: [{ when: { path: '/commented', equals: true }, message: 'Comment added', resultUrlPath: '/url' }],
+    }],
+  };
+}
 
-test('a saved row action sends the selected issue to Copilot and renders its receipt', async t => {
+async function discover(client) {
+  return (await call(client, 'list_source_tools')).structuredContent.sources;
+}
+
+test('a discovered host reference binds the saved query and selected row action to Copilot', async t => {
   const { client, dataDir } = await startRunner(t, { env: allowComment });
   const { session, calls, comments } = fixture({ unrelatedServerOffline: true });
   const bridge = await startCopilotBridge({ session, dataDir });
   t.after(() => bridge.close());
 
-  const listed = (await call(client, 'list_source_tools')).structuredContent.sources[0];
-  assert.deepEqual(listed.source, source);
+  const [listed] = await discover(client);
+  assert.deepEqual(Object.keys(listed.source).sort(), ['adapter', 'id']);
+  assert.equal(listed.source.adapter, 'github-copilot');
+  assert.equal(typeof listed.source.id, 'string');
+  assert.doesNotMatch(JSON.stringify(listed), /copilot-test-session/);
+  assert.match(listed.label, /GitHub Copilot.*test-user/);
   assert.equal(listed.tools.find(({ name }) => name === 'add_issue_comment').writable, true);
   assert.equal(listed.tools.find(({ name }) => name === 'issue_write').writable, false);
-  const preview = await call(client, 'preview_workbench_draft', { workbench: commentWorkbench });
+  const workbench = commentWorkbench(listed.source);
+  const { source, tool, args } = workbench.query;
+  const sourcePreview = await call(client, 'preview_source_tool', { source, tool, args });
+  assert.equal(sourcePreview.structuredContent?.value.issues[0].number, 2, sourcePreview.content[0].text);
+  const preview = await call(client, 'preview_workbench_draft', { workbench });
   assert.deepEqual(preview.structuredContent?.rows.map(({ key }) => key), ['2', '1'], preview.content[0].text);
-  const saved = await call(client, 'save_workbench', { workbench: commentWorkbench });
+  const saved = await call(client, 'save_workbench', { workbench });
   assert.ok(saved.structuredContent?.url, saved.content[0].text);
-  await call(client, 'open_workbench', { id: commentWorkbench.id });
+  const definition = JSON.parse(await readFile(join(dataDir, 'workbenches', workbench.id + '.json'), 'utf8'));
+  assert.deepEqual(definition.query.source, listed.source);
+  assert.deepEqual(definition.actions[0].source, listed.source);
+  const opened = await call(client, 'open_workbench', { id: workbench.id });
+  assert.deepEqual(opened.structuredContent.rows[0].source, listed.source);
   const { url } = saved.structuredContent;
   const target = actionTargets(await (await fetch(url)).text(), url).find(action => action.searchParams.get('row') === '2');
   assert.ok(target);
@@ -153,14 +174,15 @@ for (const { label, message, fields, detail } of [
     } });
     const bridge = await startCopilotBridge({ session, dataDir });
     t.after(() => bridge.close());
-    const { structuredContent: { url } } = await call(client, 'save_workbench', { workbench: commentWorkbench });
+    const [{ source }] = await discover(client);
+    const { structuredContent: { url } } = await call(client, 'save_workbench', { workbench: commentWorkbench(source) });
     const [target] = actionTargets(await (await fetch(url)).text(), url);
 
     const response = await postAction(target, url);
     assert.equal(response.status, 502);
     const html = await response.text();
     assert.match(html, detail);
-    assert.match(html, /Return to GitHub Copilot session/);
+    assert.match(html, /Return to the original GitHub Copilot session/);
     assert.doesNotMatch(html, /操作结果不确定|Comment added/);
     assert.deepEqual(comments, { 1: [], 2: [] });
   });
@@ -171,7 +193,8 @@ test('an invalid argument in a refreshed row does not reach the Copilot write to
   const { session, calls, updateIssueNumber } = fixture();
   const bridge = await startCopilotBridge({ session, dataDir });
   t.after(() => bridge.close());
-  const { structuredContent: { url } } = await call(client, 'save_workbench', { workbench: commentWorkbench });
+  const [{ source }] = await discover(client);
+  const { structuredContent: { url } } = await call(client, 'save_workbench', { workbench: commentWorkbench(source) });
   const [target] = actionTargets(await (await fetch(url)).text(), url);
 
   updateIssueNumber('2');
@@ -190,7 +213,8 @@ test('a lost host receipt asks for source verification and does not repeat the s
   } });
   const bridge = await startCopilotBridge({ session, dataDir });
   t.after(() => bridge.close());
-  const { structuredContent: { url } } = await call(client, 'save_workbench', { workbench: commentWorkbench });
+  const [{ source }] = await discover(client);
+  const { structuredContent: { url } } = await call(client, 'save_workbench', { workbench: commentWorkbench(source) });
   const [target] = actionTargets(await (await fetch(url)).text(), url);
 
   const response = await postAction(target, url);
@@ -207,12 +231,13 @@ test('Copilot discovery, preview and saving reuse the active MCP, and both views
   const bridge = await startCopilotBridge({ session, dataDir });
   t.after(() => bridge.close());
 
-  const listed = (await call(client, 'list_source_tools')).structuredContent.sources[0];
-  assert.deepEqual(listed.source, source);
-  assert.deepEqual(listed.tools[0].inputSchema.required, ['repo']);
-  assert.equal(listed.tools[0].readable, true);
+  const [{ source, tools }] = await discover(client);
+  assert.deepEqual(tools[0].inputSchema.required, ['repo']);
+  assert.equal(tools[0].readable, true);
 
-  const preview = await call(client, 'preview_source_tool', query);
+  const workbench = issuesWorkbench(source);
+  const { tool, args } = workbench.query;
+  const preview = await call(client, 'preview_source_tool', { source, tool, args });
   assert.deepEqual(preview.structuredContent.value, { issues: [{ number: 2, title: 'Original private issue' }] });
   const draft = await call(client, 'preview_workbench_draft', { workbench });
   assert.deepEqual(draft.structuredContent.rows, [{ key: '2', cells: ['Original private issue'] }]);
@@ -221,7 +246,7 @@ test('Copilot discovery, preview and saving reuse the active MCP, and both views
   assert.equal(blocked.isError, true);
   assert.match(blocked.content[0].text, /issue_write.*not enabled for read/);
 
-  const blockedWrite = await call(client, 'save_workbench', { workbench: commentWorkbench });
+  const blockedWrite = await call(client, 'save_workbench', { workbench: commentWorkbench(source) });
   assert.equal(blockedWrite.isError, true);
   assert.match(blockedWrite.content[0].text, /add_issue_comment.*not enabled for write/);
 
@@ -240,42 +265,65 @@ test('Copilot discovery, preview and saving reuse the active MCP, and both views
   assert.ok(calls.every(({ serverName, toolName }) => serverName === github && toolName === 'list_issues'));
 });
 
-test('saved workbenches keep their own Copilot sessions when a second session opens or closes', async t => {
-  const { client, dataDir } = await startRunner(t);
+test('two saved workbenches read and write through their own simultaneously online Copilot sessions', async t => {
+  const { client, dataDir } = await startRunner(t, { env: allowComment });
   const first = fixture();
   first.updateTitle('First session private issue');
   const firstBridge = await startCopilotBridge({ session: first.session, dataDir });
   t.after(() => firstBridge.close());
-  const firstSaved = await call(client, 'save_workbench', { workbench });
+  const [{ source: firstSource }] = await discover(client);
+  const firstWorkbench = commentWorkbench(firstSource);
+  const firstSaved = await call(client, 'save_workbench', { workbench: firstWorkbench });
   const firstUrl = firstSaved.structuredContent.url;
 
-  const secondSource = { ...source, session: 'second-session' };
-  const second = fixture({ sessionId: secondSource.session });
+  const second = fixture({ sessionId: 'second-session' });
   second.updateTitle('Second session private issue');
   const secondBridge = await startCopilotBridge({ session: second.session, dataDir });
+  let secondUrl, secondTarget;
   try {
-    const listed = (await call(client, 'list_source_tools')).structuredContent.sources;
-    assert.deepEqual(listed.map(item => item.source).sort((a, b) => a.session.localeCompare(b.session)), [source, secondSource]);
+    const listed = await discover(client);
+    assert.equal(listed.length, 2);
+    const secondSource = listed.find(({ source }) => source.id !== firstSource.id)?.source;
+    assert.ok(secondSource);
     assert.ok(listed.every(item => item.tools.some(tool => tool.name === 'list_issues')));
 
-    const secondWorkbench = { ...workbench, id: 'second-workbench', query: { ...query, source: secondSource } };
+    const secondWorkbench = commentWorkbench(secondSource, 'second-workbench');
     const secondSaved = await call(client, 'save_workbench', { workbench: secondWorkbench });
+    secondUrl = secondSaved.structuredContent.url;
     for (const [id, url, title] of [
-      [workbench.id, firstUrl, 'First session private issue'],
-      [secondWorkbench.id, secondSaved.structuredContent.url, 'Second session private issue'],
+      [firstWorkbench.id, firstUrl, 'First session private issue'],
+      [secondWorkbench.id, secondUrl, 'Second session private issue'],
     ]) {
       const opened = await call(client, 'open_workbench', { id });
       assert.deepEqual(opened.structuredContent.rows[0].cells, [title]);
       assert.ok((await (await fetch(url)).text()).includes(title));
     }
+
+    const [firstTarget] = actionTargets(await (await fetch(firstUrl)).text(), firstUrl);
+    [, secondTarget] = actionTargets(await (await fetch(secondUrl)).text(), secondUrl);
+    const firstReceipt = await postAction(firstTarget, firstUrl);
+    assert.equal(firstReceipt.status, 200);
+    assert.match(await firstReceipt.text(), /Comment added.*issues\/2#comment-3/);
+    assert.deepEqual(first.comments, { 1: [], 2: ['Reviewed from workbench'] });
+    assert.deepEqual(second.comments, { 1: [], 2: [] });
+
+    const secondReceipt = await postAction(secondTarget, secondUrl);
+    assert.equal(secondReceipt.status, 200);
+    assert.match(await secondReceipt.text(), /Comment added.*issues\/1#comment-3/);
+    assert.deepEqual(first.comments, { 1: [], 2: ['Reviewed from workbench'] });
+    assert.deepEqual(second.comments, { 1: ['Reviewed from workbench'], 2: [] });
   } finally {
     await secondBridge.close();
   }
 
-  const listed = (await call(client, 'list_source_tools')).structuredContent.sources;
-  assert.deepEqual(listed.map(item => item.source), [source]);
+  const listed = await discover(client);
+  assert.deepEqual(listed.map(item => item.source), [firstSource]);
+  const unavailable = await postAction(secondTarget, secondUrl);
+  assert.equal(unavailable.status, 502);
+  assert.match(await unavailable.text(), /Return to the original GitHub Copilot session/);
+  assert.deepEqual(first.comments, { 1: [], 2: ['Reviewed from workbench'] });
   first.updateTitle('First session still online');
-  const opened = await call(client, 'open_workbench', { id: workbench.id });
+  const opened = await call(client, 'open_workbench', { id: firstWorkbench.id });
   assert.deepEqual(opened.structuredContent.rows[0].cells, ['First session still online']);
   const page = await fetch(firstUrl);
   assert.equal(page.status, 200);
@@ -283,7 +331,7 @@ test('saved workbenches keep their own Copilot sessions when a second session op
 });
 
 
-test('a saved Copilot source cannot switch to another connection, account or session', async t => {
+test('a saved Copilot source cannot switch to another connection, identity or session', async t => {
   let directCalls = 0;
   const directUrl = await startSource(t, mcp => {
     mcp.registerTool('list_issues', {
@@ -297,14 +345,18 @@ test('a saved Copilot source cannot switch to another connection, account or ses
   const original = fixture();
   const first = await startCopilotBridge({ session: original.session, dataDir });
   t.after(() => first.close());
-  const saved = await call(client, 'save_workbench', { workbench: commentWorkbench });
+  const listed = await discover(client);
+  const { source } = listed.find(({ source }) => source.adapter === 'github-copilot');
+  const saved = await call(client, 'save_workbench', { workbench: commentWorkbench(source) });
   const url = saved.structuredContent.url;
   const [target] = actionTargets(await (await fetch(url)).text(), url);
 
   async function assertUnavailable() {
     for (const page of [await fetch(url), await postAction(target, url)]) {
       assert.equal(page.status, 502);
-      assert.match(await page.text(), /Return to GitHub Copilot session copilot-test-session.*github-mcp-server.*test-user/);
+      const body = await page.text();
+      assert.match(body, /Return to the original GitHub Copilot session.*preview and save the workbench with the new source/);
+      assert.doesNotMatch(body, /copilot-test-session/);
     }
   }
 
@@ -314,7 +366,7 @@ test('a saved Copilot source cannot switch to another connection, account or ses
   await first.close();
   await assertUnavailable();
 
-  for (const options of [{ sessionId: 'new-session' }, { account: 'other-user' }]) {
+  for (const options of [{ sessionId: 'new-session' }, { account: 'other-user' }, { accountHost: 'https://github.example' }]) {
     const alternate = fixture(options);
     const replacement = await startCopilotBridge({ session: alternate.session, dataDir });
     try {

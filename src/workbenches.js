@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
-import { sourceLabel, sourceReference } from './copilot.js';
+import { normalizeSavedSource, sourceLabel, sourceReference } from './sources.js';
 
 export const identifier = z.string().regex(/^[a-z0-9][a-z0-9-]*$/).describe('Stable lowercase URL slug with digits and hyphens.');
 export const pointer = z.string().regex(/^(?:\/(?:[^~]|~[01])*)?$/)
@@ -179,13 +179,27 @@ export function webUrl(value) {
   return ['http:', 'https:'].includes(url.protocol) ? url.href : null;
 }
 
+function normalizeSavedSources(workbench) {
+  if (!workbench || typeof workbench !== 'object') return workbench;
+  const withSource = entry => entry && typeof entry === 'object'
+    ? { ...entry, source: normalizeSavedSource(entry.source) }
+    : entry;
+  const { query, queries, actions } = workbench;
+  return {
+    ...workbench,
+    ...(query !== undefined && { query: withSource(query) }),
+    ...(Array.isArray(queries) && { queries: queries.map(withSource) }),
+    ...(Array.isArray(actions) && { actions: actions.map(withSource) }),
+  };
+}
+
 export function createWorkbenchStore(dataDir) {
   const directory = join(dataDir, 'workbenches');
   const filename = id => join(directory, id + '.json');
 
   async function get(id) {
     try {
-      return workbenchSchema.parse(JSON.parse(await readFile(filename(id), 'utf8')));
+      return workbenchSchema.parse(normalizeSavedSources(JSON.parse(await readFile(filename(id), 'utf8'))));
     } catch (error) {
       if (error.code === 'ENOENT') return null;
       throw error;

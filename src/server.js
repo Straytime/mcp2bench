@@ -2,9 +2,8 @@ import { createServer } from 'node:http';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { z } from 'zod';
-import { sourceReference } from './copilot.js';
 import { actionPage, homePage, messagePage, tablePage } from './pages.js';
-import { createSources } from './sources.js';
+import { createSources, sourceReference } from './sources.js';
 import { registerWorkbenchApp } from './workbench-app.js';
 import { createWorkbenchStore, identifier, previewWorkbench, readTable, runRowAction, workbenchSchema } from './workbenches.js';
 

@@ -6,28 +6,30 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { z } from 'zod';
 
-const host = 'github-copilot';
+export const copilotAdapter = 'github-copilot';
 export const githubMcpServer = 'github-mcp-server';
 const endpointDirectory = dataDir => join(dataDir, 'copilot-sockets');
-const endpointName = session => createHash('sha256').update(session).digest('hex');
+const digest = value => createHash('sha256').update(value).digest('hex');
+const reconnect = 'Return to the original GitHub Copilot session and check its GitHub MCP connection. To use a different connection or account, preview and save the workbench with the new source.';
 
-export const sourceReference = z.union([
-  z.string().min(1),
-  z.strictObject({
-    host: z.literal(host),
-    session: z.string().min(1),
-    server: z.literal(githubMcpServer),
-    account: z.string().min(1),
-    accountHost: z.string().min(1),
-  }),
-]).describe('Use the exact source returned by list_source_tools.');
+const legacyCopilotSource = z.strictObject({
+  host: z.literal(copilotAdapter),
+  session: z.string().min(1),
+  server: z.literal(githubMcpServer),
+  account: z.string().min(1),
+  accountHost: z.string().min(1),
+});
 
-export function sourceLabel(source) {
-  return typeof source === 'string' ? source : `GitHub Copilot / ${source.server} (${source.account})`;
+function referenceFor(endpoint, server, account, accountHost) {
+  const identity = digest(JSON.stringify([server, account, accountHost]));
+  return { adapter: copilotAdapter, id: `${endpoint}.${identity}` };
 }
 
-function reconnect(source) {
-  return `Return to GitHub Copilot session ${source.session} and check its ${source.server} connection for ${source.account}. If you are using a different session or account, preview and save the workbench with the new source.`;
+export function normalizeLegacyCopilotSource(source) {
+  const legacy = legacyCopilotSource.safeParse(source);
+  if (!legacy.success) return source;
+  const { session, server, account, accountHost } = legacy.data;
+  return referenceFor(digest(session), server, account, accountHost);
 }
 
 export class CopilotRejection extends Error {}
@@ -56,17 +58,19 @@ export function createCopilotSources(dataDir) {
   }
 
   async function requireSource(operation, source, input) {
+    const endpoint = /^([a-f0-9]{64})\.[a-f0-9]{64}$/.exec(source.id)?.[1];
+    if (!endpoint) throw new CopilotRejection(reconnect);
     let reply;
     try {
-      reply = await call(endpointName(source.session), operation, { source, ...input });
+      reply = await call(endpoint, operation, { source, ...input });
     } catch (error) {
-      throw new Error(`${error.message} ${reconnect(source)}`, { cause: error });
+      throw new Error(`${error.message} ${reconnect}`, { cause: error });
     }
-    if (!reply) throw new CopilotRejection(reconnect(source));
+    if (!reply) throw new CopilotRejection(reconnect);
     if (reply.error) {
       const { message, code, data } = reply.error;
       const ReplyError = !reply.dispatched || confirmedRejection(reply.error) ? CopilotRejection : Error;
-      throw Object.assign(new ReplyError(`${message} ${reconnect(source)}`), { code, data });
+      throw Object.assign(new ReplyError(`${message} ${reconnect}`), { code, data });
     }
     return reply.value;
   }
@@ -90,6 +94,7 @@ export function createCopilotSources(dataDir) {
 export async function startCopilotBridge({ session, dataDir = '.workbench' }) {
   const mcp = session.rpc.mcp;
   const serverName = githubMcpServer;
+  const endpoint = digest(session.sessionId);
 
   async function currentSource() {
     const { servers } = await mcp.listConfigured();
@@ -98,7 +103,10 @@ export async function startCopilotBridge({ session, dataDir = '.workbench' }) {
     if (configured && (configured.source !== 'builtin' || !configured.enabled)) return;
     const { isAuthenticated, login, host: accountHost } = await session.rpc.gitHubAuth.getStatus();
     if (isAuthenticated && login && accountHost) {
-      return { host, session: session.sessionId, server: serverName, account: login, accountHost };
+      return {
+        source: referenceFor(endpoint, serverName, login, accountHost),
+        label: `GitHub Copilot / ${serverName} (${login} on ${accountHost})`,
+      };
     }
   }
 
@@ -109,7 +117,7 @@ export async function startCopilotBridge({ session, dataDir = '.workbench' }) {
       await mcp.listTools({ serverName });
       return { value: [current] };
     }
-    if (!current || Object.keys(current).some(key => current[key] !== source?.[key])) {
+    if (!current || current.source.adapter !== source?.adapter || current.source.id !== source.id) {
       throw new Error('The saved GitHub MCP connection is unavailable.');
     }
     if (operation === '/tools') return { value: (await mcp.listTools({ serverName })).tools };
@@ -125,7 +133,7 @@ export async function startCopilotBridge({ session, dataDir = '.workbench' }) {
 
   const endpoints = endpointDirectory(dataDir);
   await mkdir(endpoints, { recursive: true });
-  const endpoint = join(endpoints, endpointName(session.sessionId));
+  const endpointFile = join(endpoints, endpoint);
   // Only processes running as this user can reach the bridge. The browser uses the runner's existing routes.
   const directory = await mkdtemp(join(tmpdir(), 'mcp2b-'));
   const socketPath = join(directory, 'copilot.sock');
@@ -145,14 +153,14 @@ export async function startCopilotBridge({ session, dataDir = '.workbench' }) {
   });
   const close = async () => {
     await new Promise(resolve => server.close(resolve));
-    if (await readEndpoint(endpoint) === socketPath) await rm(endpoint, { force: true });
+    if (await readEndpoint(endpointFile) === socketPath) await rm(endpointFile, { force: true });
     await rm(directory, { recursive: true, force: true });
   };
   try {
     const listening = once(server, 'listening');
     server.listen(socketPath);
     await listening;
-    await writeFile(endpoint, socketPath);
+    await writeFile(endpointFile, socketPath);
     return { close };
   } catch (error) {
     await close();
