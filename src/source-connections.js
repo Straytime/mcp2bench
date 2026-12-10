@@ -5,14 +5,18 @@ import { z } from 'zod';
 
 const sourceId = /^source-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 
+export const sourceEndpoint = z.url({ protocol: /^https?$/ }).refine(value => {
+  const endpoint = URL.parse(value);
+  return endpoint && !endpoint.username && !endpoint.password && !endpoint.hash;
+}, 'Provide the MCP endpoint URL without credentials or a fragment.');
+
 export const sourceConnectionRequest = z.strictObject({
   source: z.string().regex(sourceId).optional(),
-  url: z.url({ protocol: /^https?$/ }).refine(value => {
-    const endpoint = URL.parse(value);
-    return endpoint && !endpoint.username && !endpoint.password && !endpoint.hash;
-  }, 'Provide the MCP endpoint URL without credentials or a fragment.').optional(),
+  url: sourceEndpoint.optional(),
+  cursorConnector: z.string().trim().min(1).refine(name => name !== '*', 'Select one Cursor connector by name.').optional(),
   label: z.string().trim().min(1).optional(),
-}).refine(({ source, url, label }) => source ? !url && !label : Boolean(url), 'Provide a new URL or reopen an existing source.');
+}).refine(({ source, url, cursorConnector, label }) => source ? !url && !cursorConnector && !label : Boolean(url || cursorConnector),
+  'Select a Cursor connector, provide a new URL or reopen an existing source.');
 
 export const sourceConnectionPath = source => `/sources/${source}/connect`;
 export const canAllowWrite = tool => tool.annotations?.readOnlyHint !== true;
@@ -55,9 +59,12 @@ export function createSourceConnectionStore(dataDir) {
     }
   }
 
-  async function reserve({ url, label }) {
-    const endpoint = new URL(url);
-    const record = { source: 'source-' + randomUUID(), label: label ?? endpoint.host, url: endpoint.href };
+  async function reserve({ url, label, cursorConnector }) {
+    const endpoint = url && new URL(url);
+    const record = {
+      source: 'source-' + randomUUID(), label: label ?? cursorConnector ?? endpoint.host,
+      ...(endpoint && { url: endpoint.href }), ...(cursorConnector && { cursorConnector }),
+    };
     await save(record);
     return record;
   }

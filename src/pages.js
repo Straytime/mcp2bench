@@ -91,10 +91,22 @@ export function messagePage(title, message, reconnectUrl) {
   return page(title, `<p>${escapeHtml(message)}</p>${reconnectLink(reconnectUrl)}`, true);
 }
 
-export function sourceConnectionPage(source, { tools, error, permissionsSaved, authorizationUrl, oauthNotice } = {}) {
+export function sourceConnectionPage(source, { tools, error, permissionsSaved, authorizationUrl, oauthNotice, cursorLoginUrl, cursorLoginError } = {}) {
   const status = tools ? '<p>已连接。返回原来的搭台对话，告诉 Agent 已完成连接。</p>' : '';
-  const feedback = error ? `<p role="alert">${escapeHtml(error)}</p>` : '';
+  const feedback = error || cursorLoginError ? `<p role="alert">${escapeHtml(cursorLoginError ?? error)}</p>` : '';
   const action = escapeHtml(sourceConnectionPath(source.source));
+  const connector = source.cursorConnector ? `<p>Cursor 连接器 <strong>${escapeHtml(source.cursorConnector)}</strong></p>` : '';
+  const account = source.credential?.type === 'cursor' ? source.credential.account : null;
+  const identity = account ? `<p>Cursor 账号 <strong>${escapeHtml(String(account.email ?? account.id))}</strong></p>` : '';
+  const signIn = !source.cursorConnector ? '' : cursorLoginUrl ? `
+    <p><a href="${escapeHtml(cursorLoginUrl)}" target="_blank" rel="noreferrer">打开 Cursor 官方页面确认账号</a></p>
+    <p>完成账号确认后，<a href="${action}">回到这里检查连接</a>。</p>
+    <form method="post" action="${action}">
+      <button name="operation" value="cursor-cancel">取消账号确认</button>
+    </form>` : `
+    <form method="post" action="${action}">
+      <button name="operation" value="cursor">${account ? '重新连接 Cursor 账号' : '连接 Cursor 账号'}</button>
+    </form>`;
   const oauth = authorizationUrl ? `
     <p role="status">等待服务方授权。请在服务方页面选择要连接的账号和工作区。</p>
     <p><a rel="noreferrer" href="${escapeHtml(authorizationUrl)}">打开服务方授权页</a></p>
@@ -121,17 +133,22 @@ export function sourceConnectionPage(source, { tools, error, permissionsSaved, a
       </fieldset>
     </form>` : '';
   return page(`连接 ${source.label}`, `
-    <p>MCP 地址 <code>${escapeHtml(source.url)}</code></p>
+    ${connector}${identity}
+    ${source.url ? `<p>MCP 地址 <code>${escapeHtml(source.url)}</code></p>` : ''}
     ${status}${feedback}
+    ${signIn}
     ${oauthNotice ? `<p role="status">${escapeHtml(oauthNotice)}</p>` : ''}
     ${permissions}
-    <form method="post" action="${action}">
+    ${source.url ? `<form method="post" action="${action}">
       <p><label>凭据类型 <select name="type"><option value="bearer">Bearer 令牌</option><option value="api-key">API Key</option></select></label></p>
       <p><label>API Key 请求头 <input name="header" value="X-API-Key"></label></p>
       <p><label>凭据 <input name="credential" type="password" autocomplete="off" required></label></p>
       ${source.credential ? '<p>更换凭据后，请重新确认写入权限。</p>' : ''}
       <button type="submit">${source.credential ? '验证并替换凭据' : '连接并发现工具'}</button>
-    </form>
+    </form>` : `<form method="post" action="${action}">
+      <p><label>直连 MCP 地址 <input name="url" type="url" required></label></p>
+      <button name="operation" value="endpoint">确认直连地址</button>
+    </form>`}
     ${oauth}`, true);
 }
 

@@ -36,12 +36,12 @@ export async function writeSavedFixture(dataDir, workbench) {
   return filename;
 }
 
-export async function startRunner(t, { dataDir, sources, env = {}, port } = {}) {
+export async function startRunner(t, { dataDir, sources, env = {}, port, cursorSdk } = {}) {
   dataDir ??= await fixtureDirectory(t);
   const sourcesFile = join(dataDir, 'sources.json');
   await writeFile(sourcesFile, JSON.stringify(sources ?? {}));
 
-  const server = await createRunner({ dataDir, sourcesFile, env });
+  const server = await createRunner({ dataDir, sourcesFile, env, cursorSdk });
   const url = await listen(t, server, port);
   const client = new Client({ name: 'test-host', version: '1.0.0' });
   await client.connect(new StreamableHTTPClientTransport(new URL('/mcp', url)));

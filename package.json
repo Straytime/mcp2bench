@@ -4,13 +4,15 @@
   "private": true,
   "type": "module",
   "engines": {
-    "node": ">=22"
+    "node": ">=22.13"
   },
   "scripts": {
     "start": "node src/start.js",
     "test": "node --test test/*.test.js"
   },
   "dependencies": {
+    "@cursor/sdk": "1.5.6",
+    "@grok/agent-sdk": "0.7.8",
     "@modelcontextprotocol/ext-apps": "^1.7.5",
     "@modelcontextprotocol/sdk": "^1.32.2",
     "@zumer/snapdom": "3.10.0",

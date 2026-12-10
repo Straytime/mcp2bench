@@ -5,6 +5,7 @@ import { AjvJsonSchemaValidator } from '@modelcontextprotocol/sdk/validation/ajv
 import { CallToolResultSchema, ErrorCode, McpError } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
 import { copilotSourceReference, CopilotRejection, createCopilotSources, normalizeLegacyCopilotSource } from './copilot.js';
+import { createCursorSources } from './cursor-sources.js';
 import { canAllowWrite, createSourceConnectionStore } from './source-connections.js';
 import { createSourceOAuth } from './source-oauth.js';
 
@@ -36,9 +37,11 @@ const writeResultSchema = CallToolResultSchema.transform(result =>
 
 const argsValidator = schema => new AjvJsonSchemaValidator().getValidator(schema);
 
-export async function createSources(sourcesFile, env, dataDir, connectionUrl) {
+export async function createSources(sourcesFile, env, dataDir, connectionUrl, cursorSdk) {
   const copilot = createCopilotSources(dataDir);
   const connections = createSourceConnectionStore(dataDir);
+  const cursor = createCursorSources({ sdk: cursorSdk, dataDir, connectionUrl });
+  const cursorLogins = new Map();
   const oauth = createSourceOAuth(connections, connectionUrl, (source, options) =>
     withHttpSource(source, options, (_, tools) => tools));
   const copilotSettings = { write: env.WORKBENCH_COPILOT_WRITE?.split(',').map(name => name.trim()) };
@@ -73,6 +76,10 @@ export async function createSources(sourcesFile, env, dataDir, connectionUrl) {
   async function withManagedSource(source, run) {
     const { credential } = source;
     if (!credential) throw new Error(`Source "${source.label}" needs a connection. Open ${connectionUrl(source.source)}.`);
+    if (credential.type === 'cursor') {
+      const { callTool, tools } = await cursor.discover(source);
+      return run((params, schema = CallToolResultSchema) => callTool(params, schema), describeTools(tools, source));
+    }
     if (credential.type === 'oauth') {
       const reconnectUrl = connectionUrl(source.source);
       return withHttpSource(source, oauth.options(source), run, () => {
@@ -123,8 +130,13 @@ export async function createSources(sourcesFile, env, dataDir, connectionUrl) {
   }
 
   async function describeConnection(record) {
-    const reference = { source: record.source, label: record.label, connectionUrl: connectionUrl(record.source) };
-    if (!record.credential) return { ...reference, status: 'connection_required' };
+    const { source, label, cursorConnector, credential } = record;
+    const reference = { source, label, connectionUrl: connectionUrl(source), cursorConnector };
+    if (credential?.type === 'cursor') reference.account = credential.account;
+    if (!credential) {
+      const error = record.cursorError && `${record.cursorError} Open ${reference.connectionUrl}.`;
+      return { ...reference, status: 'connection_required', error };
+    }
     try {
       const tools = await connections.withConnection(record.source, current =>
         withManagedSource(current, (_, tools) => tools));
@@ -134,16 +146,88 @@ export async function createSources(sourcesFile, env, dataDir, connectionUrl) {
     }
   }
 
+  function cancelCursorLogin(source) {
+    const login = cursorLogins.get(source);
+    cursorLogins.delete(source);
+    login?.controller.abort();
+  }
+
+  async function startCursorLogin(source) {
+    if (!source.cursorConnector) throw new Error('请先选择 Cursor 连接器。');
+    const current = cursorLogins.get(source.source);
+    if (current?.pending) return current.ready;
+    const { promise: ready, resolve } = Promise.withResolvers();
+    const controller = new AbortController();
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(5 * 60 * 1000)]);
+    const state = { controller, ready, pending: true };
+    cursorLogins.set(source.source, state);
+    void cursor.login(url => {
+      state.url = url;
+      resolve();
+    }, signal).then(login => connections.withConnection(source.source, async record => {
+      signal.throwIfAborted();
+      const { account } = await cursor.discover(record, login.apiKey);
+      signal.throwIfAborted();
+      await cursor.saveLogin(login);
+      const write = record.credential?.type === 'cursor' ? record.write : [];
+      await connections.save({ ...record, cursorError: undefined, credential: { type: 'cursor', account }, read: [], write });
+      oauth.cancel(source.source);
+    })).catch(error => {
+      state.error = error.detail ?? 'Cursor 账号确认未完成。请重试或直接连接 MCP。';
+    }).finally(() => {
+      state.url = undefined;
+      state.pending = false;
+      resolve();
+    });
+    return ready;
+  }
+
   return {
     connection: connections.get,
     oauth,
-    reserveConnection: connections.reserve,
+    async reserveConnection(inputs) {
+      const record = await connections.reserve(inputs);
+      if (!record.cursorConnector) return record;
+      let account;
+      try {
+        ({ account } = await cursor.discover(record));
+      } catch (error) {
+        const pending = { ...record, cursorError: error.detail };
+        await connections.save(pending);
+        return pending;
+      }
+      const connected = { ...record, credential: { type: 'cursor', account }, read: [], write: [] };
+      await connections.save(connected);
+      return connected;
+    },
     describeConnection,
+    async close() {
+      for (const source of cursorLogins.keys()) cancelCursorLogin(source);
+      await cursor.close();
+    },
+    async connectionPageState(source) {
+      const current = await describeConnection(source);
+      const login = cursorLogins.get(source.source);
+      return {
+        ...current, cursorLoginUrl: login?.url, cursorLoginError: login?.error,
+        authorizationUrl: oauth.authorizationUrl(source.source),
+      };
+    },
+    startCursorLogin,
+    cancelCursorLogin,
+    setSourceEndpoint(source, url) {
+      return connections.withConnection(source.source, current => {
+        if (!current.cursorConnector || current.url) throw new Error('此来源的 MCP 地址已确定。');
+        return connections.save({ ...current, url: new URL(url).href });
+      });
+    },
     completeConnection(source, credential) {
       return connections.withConnection(source.source, async current => {
-        const record = { ...current, credential, read: [], write: [] };
+        if (!current.url) throw new Error('请先填写直连的 MCP 地址。');
+        const record = { ...current, cursorError: undefined, credential, read: [], write: [] };
         const tools = await withManagedSource(record, (_, tools) => tools);
         await connections.save(record);
+        cancelCursorLogin(source.source);
         oauth.cancel(source.source);
         return tools;
       });

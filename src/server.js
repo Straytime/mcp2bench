@@ -3,14 +3,14 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { z } from 'zod';
 import { actionPage, homePage, messagePage, sourceConnectionPage, tablePage } from './pages.js';
-import { sourceConnectionPath, sourceConnectionRequest } from './source-connections.js';
+import { sourceConnectionPath, sourceConnectionRequest, sourceEndpoint } from './source-connections.js';
 import { createSources, sourceReference } from './sources.js';
 import { registerWorkbenchApp } from './workbench-app.js';
 import { createWorkbenchStore, identifier, previewWorkbench, readTable, runRowAction, workbenchSchema } from './workbenches.js';
 
-export async function createRunner({ dataDir = '.workbench', sourcesFile, env = process.env } = {}) {
+export async function createRunner({ dataDir = '.workbench', sourcesFile, env = process.env, cursorSdk } = {}) {
   const sources = await createSources(sourcesFile, env, dataDir, source =>
-    runnerUrl(server.address().port) + sourceConnectionPath(source));
+    runnerUrl(server.address().port) + sourceConnectionPath(source), cursorSdk);
   const store = createWorkbenchStore(dataDir);
   const crops = new Map();
 
@@ -108,6 +108,7 @@ export async function createRunner({ dataDir = '.workbench', sourcesFile, env = 
       sendPage(response, 502, messagePage('工作台暂时无法加载', error.message, error.reconnectUrl));
     }
   });
+  server.on('close', () => void sources.close());
   return server;
 }
 
@@ -136,12 +137,10 @@ async function handleSourceConnection(request, response, sources, reference, sea
     return;
   }
   if (request.method === 'GET') {
-    const current = await sources.describeConnection(source);
+    const current = await sources.connectionPageState(source);
     const outcome = searchParams.get('oauth');
     const oauthNotice = Object.hasOwn(oauthNotices, outcome) ? oauthNotices[outcome] : undefined;
-    sendPage(response, 200, sourceConnectionPage(source, {
-      ...current, oauthNotice, authorizationUrl: sources.oauth.authorizationUrl(reference),
-    }));
+    sendPage(response, 200, sourceConnectionPage(source, { ...current, oauthNotice }));
     return;
   }
   if (request.method !== 'POST') {
@@ -155,8 +154,27 @@ async function handleSourceConnection(request, response, sources, reference, sea
   const fields = await readConnectionForm(request);
   try {
     const operation = fields?.get('operation');
+    if (operation === 'cursor' || operation === 'cursor-cancel' || operation === 'endpoint') {
+      if (operation === 'cursor') {
+        await sources.startCursorLogin(source);
+        sources.oauth.cancel(reference);
+      }
+      if (operation === 'cursor-cancel') sources.cancelCursorLogin(reference);
+      if (operation === 'endpoint') {
+        const endpoint = sourceEndpoint.safeParse(fields.get('url')?.trim());
+        if (!endpoint.success) {
+          sendPage(response, 400, sourceConnectionPage(source, { error: '请输入不含凭据或片段的 MCP 地址。' }));
+          return;
+        }
+        await sources.setSourceEndpoint(source, endpoint.data);
+      }
+      const updated = await sources.connection(reference);
+      sendPage(response, 200, sourceConnectionPage(updated, await sources.connectionPageState(updated)));
+      return;
+    }
     if (operation === 'oauth') {
       const authorizationUrl = await sources.oauth.start(reference);
+      sources.cancelCursorLogin(reference);
       sendPage(response, 200, sourceConnectionPage(source, { authorizationUrl }));
       return;
     }
@@ -215,7 +233,7 @@ function createWorkbenchMcp({ sources, store, baseUrl, crops }) {
   registerTool(mcp, 'list_source_tools', 'List configured external MCP sources and their advertised tools or connection errors.', {}, async () => ({
     sources: await sources.list(),
   }));
-  registerTool(mcp, 'request_source_connection', 'Reserve a remote Streamable HTTP MCP URL or reopen a source by reference. Share the returned local connection URL with the user. Credentials belong on that page.', sourceConnectionRequest, async inputs => {
+  registerTool(mcp, 'request_source_connection', 'Select an existing Cursor dashboard MCP by its connector name (cursorConnector), reserve a remote Streamable HTTP MCP URL, or reopen a source by reference. Share the local connection URL if needed. Credentials belong on that page.', sourceConnectionRequest, async inputs => {
     const source = inputs.source ? await sources.connection(inputs.source) : await sources.reserveConnection(inputs);
     if (!source) throw new Error(`Source "${inputs.source}" was not reserved by the runner.`);
     return sources.describeConnection(source);
