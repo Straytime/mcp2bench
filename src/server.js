@@ -3,12 +3,12 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { z } from 'zod';
 import { actionPage, homePage, messagePage, tablePage } from './pages.js';
-import { createSources } from './sources.js';
+import { createSources, sourceReference } from './sources.js';
 import { registerWorkbenchApp } from './workbench-app.js';
 import { createWorkbenchStore, identifier, previewWorkbench, readTable, runRowAction, workbenchSchema } from './workbenches.js';
 
 export async function createRunner({ dataDir = '.workbench', sourcesFile, env = process.env } = {}) {
-  const sources = await createSources(sourcesFile, env);
+  const sources = await createSources(sourcesFile, env, dataDir);
   const store = createWorkbenchStore(dataDir);
   const crops = new Map();
 
@@ -96,7 +96,7 @@ function createWorkbenchMcp({ sources, store, baseUrl, crops }) {
     sources: await sources.list(),
   }));
   registerTool(mcp, 'preview_source_tool', 'Call an advertised read-only external tool and inspect the result for field mapping.', {
-    source: z.string(),
+    source: sourceReference,
     tool: z.string(),
     args: z.record(z.string(), z.unknown()).optional(),
   }, async inputs => ({ value: await sources.read(inputs) }));

@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
+import { normalizeSavedSource, sourceLabel, sourceReference } from './sources.js';
 
 export const identifier = z.string().regex(/^[a-z0-9][a-z0-9-]*$/).describe('Stable lowercase URL slug with digits and hyphens.');
 export const pointer = z.string().regex(/^(?:\/(?:[^~]|~[01])*)?$/)
@@ -11,7 +12,7 @@ const scalar = z.union([z.string(), z.number(), z.boolean(), z.null()]);
 const equalityPredicate = z.strictObject({ path: pointer, equals: scalar });
 
 const querySchema = z.strictObject({
-  source: z.string().min(1),
+  source: sourceReference,
   tool: z.string().min(1),
   args: z.record(z.string(), z.unknown()).optional(),
   resultPath: pointer.optional().describe('Path from the tool result to the array of records; omit for an array result.'),
@@ -24,7 +25,7 @@ const querySchema = z.strictObject({
 const actionSchema = z.strictObject({
   id: identifier,
   label: z.string().trim().min(1),
-  source: z.string().min(1),
+  source: sourceReference,
   tool: z.string().min(1),
   args: z.record(z.string(), z.unknown()).optional().describe('Fixed tool arguments, such as a target repository.'),
   rowArgs: z.record(z.string(), pointer)
@@ -92,7 +93,7 @@ async function readRecords(query, sources) {
   const result = await sources.read(query);
   const records = readPointer(result, query.resultPath ?? '');
   if (!Array.isArray(records)) {
-    throw new Error(`Expected an array from "${query.source}/${query.tool}" at ${JSON.stringify(query.resultPath ?? '')}.`);
+    throw new Error(`Expected an array from "${sourceLabel(query.source)}/${query.tool}" at ${JSON.stringify(query.resultPath ?? '')}.`);
   }
 
   const augmentedRecords = query.rowFields ? records.map(record => ({ ...record, ...query.rowFields })) : records;
@@ -178,13 +179,27 @@ export function webUrl(value) {
   return ['http:', 'https:'].includes(url.protocol) ? url.href : null;
 }
 
+function normalizeSavedSources(workbench) {
+  if (!workbench || typeof workbench !== 'object') return workbench;
+  const withSource = entry => entry && typeof entry === 'object'
+    ? { ...entry, source: normalizeSavedSource(entry.source) }
+    : entry;
+  const { query, queries, actions } = workbench;
+  return {
+    ...workbench,
+    ...(query !== undefined && { query: withSource(query) }),
+    ...(Array.isArray(queries) && { queries: queries.map(withSource) }),
+    ...(Array.isArray(actions) && { actions: actions.map(withSource) }),
+  };
+}
+
 export function createWorkbenchStore(dataDir) {
   const directory = join(dataDir, 'workbenches');
   const filename = id => join(directory, id + '.json');
 
   async function get(id) {
     try {
-      return workbenchSchema.parse(JSON.parse(await readFile(filename(id), 'utf8')));
+      return workbenchSchema.parse(normalizeSavedSources(JSON.parse(await readFile(filename(id), 'utf8'))));
     } catch (error) {
       if (error.code === 'ENOENT') return null;
       throw error;

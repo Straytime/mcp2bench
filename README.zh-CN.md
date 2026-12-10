@@ -2,7 +2,7 @@
 
 [English](README.md)
 
-MCP2bench 把 MCP 工具组织成可在浏览器里反复打开和操作的本机工作台。在 Agent 中交代需求，预览真实数据，再保存为独立地址。运行器在线时，即使结束对话，也能从网页读取当前数据和执行行操作。
+MCP2bench 把 MCP 工具组织成可在浏览器里反复打开和操作的本机工作台。在 Agent 中交代需求，预览真实数据，再保存为独立地址。运行器在线时可从网页继续使用工作台。使用宿主已有连接的工作台还需要对应的宿主会话在线。
 
 ## 启动并接入宿主
 
@@ -15,7 +15,7 @@ npm start
 
 [打开本机首页](http://127.0.0.1:4321/)查看已保存的工作台。首次启动时列表为空。
 
-Agent 通过 Streamable HTTP 接入 `http://127.0.0.1:4321/mcp`。运行器用自己的连接调用外部 MCP 工具。
+Agent 通过 Streamable HTTP 接入 `http://127.0.0.1:4321/mcp`。运行器可以直接连接外部 MCP，也可以通过在线宿主调用外部 MCP。
 
 ### Cursor
 
@@ -38,6 +38,25 @@ codex mcp add mcp2bench --url http://127.0.0.1:4321/mcp
 ```
 
 Agent 用 `list_source_tools` 找到运行器能调用的工具，用 `preview_source_tool` 查看真实返回，再调用 `preview_workbench_draft` 和 `save_workbench`。宿主提示确认时，允许这次保存。保存后的地址可以直接在浏览器打开，也可以用 `list_workbenches` 找回。
+
+查询和动作都使用 `list_source_tools` 返回的 `source`。直连 HTTP MCP 使用配置中的连接名，例如 `"openai-docs"`。在独立网页读取数据或执行行操作时，运行器沿用该连接的授权。Copilot 使用由 `adapter` 和 `id` 组成的不透明引用，绑定选定的连接和账号。
+
+### GitHub Copilot CLI
+
+通过已登录的 Copilot CLI 会话使用其内置 GitHub MCP。已在 macOS 上用 Copilot CLI 1.0.123 验证。在 MCP2bench 项目目录保持 `npm start` 运行，再从同一目录打开另一个终端。
+
+```sh
+copilot --experimental --add-github-mcp-tool=list_issues \
+  --additional-mcp-config='{"mcpServers":{"mcp2bench":{"type":"http","url":"http://127.0.0.1:4321/mcp","tools":["*"]}}}'
+```
+
+在 Copilot 中允许启动项目的 `mcp2bench` 扩展。请 Copilot 使用内置 GitHub MCP，为你有权访问的仓库搭一张只读 Issue 工作台。GitHub 授权留在 Copilot。
+
+请 Copilot 调用 `open_workbench`，也可以在浏览器打开保存后的地址。多个 Copilot 会话可以共用一个数据目录，每个工作台从保存时绑定的会话读取实时数据，请保持对应会话在线。如果工作台提示来源不可用，在项目目录用原启动命令加上 `--resume=SESSION_ID`，然后在 Copilot 检查 GitHub MCP 连接。要换会话或账号，用新来源重新预览和保存。手动设置 `WORKBENCH_DATA_DIR` 时，请为运行器和 Copilot 设置同一个目录。 [Copilot CLI 配置与权限](https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference)
+
+升级运行器后，恢复原 Copilot 会话以加载新版扩展。旧 Copilot 工作台仍可从原地址打开，沿用原连接。要更新已保存的定义，用 `list_source_tools` 返回的原连接引用填写查询和动作，再用原工作台 ID 预览和保存。旧直连 HTTP 工作台继续使用配置中的连接名。
+
+如果要让工作台的行按钮给 GitHub Issue 留言，用 `WORKBENCH_COPILOT_WRITE=add_issue_comment npm start` 启动运行器，并在上面的 Copilot 命令中加入 `--add-github-mcp-tool=add_issue_comment`。保持 Copilot 的手动审批模式。在独立网页点击某行按钮后，可在 Copilot 核对所选记录和参数，再决定是否批准。预览、保存和打开只读取实时数据。未收到回执时，先到 GitHub 核对再决定是否重试。 [宿主 MCP 实测](docs/host-mcp-probe.md)
 
 ## 试用只读查阅台
 
