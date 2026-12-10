@@ -1,5 +1,5 @@
 import { once } from 'node:events';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -26,6 +26,14 @@ export async function fixtureDirectory(t) {
   const directory = await mkdtemp(join(tmpdir(), 'mcp2bench-test-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
   return directory;
+}
+
+export async function writeSavedFixture(dataDir, workbench) {
+  const directory = join(dataDir, 'workbenches');
+  await mkdir(directory, { recursive: true });
+  const filename = join(directory, workbench.id + '.json');
+  await writeFile(filename, JSON.stringify(workbench) + '\n');
+  return filename;
 }
 
 export async function startRunner(t, { dataDir, sources, env = {}, port } = {}) {

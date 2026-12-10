@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { CallToolRequestSchema, ErrorCode } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
-import { actionTargets, call, postAction, startRunner, startSource } from './helpers.js';
+import { actionTargets, call, postAction, startRunner, startSource, writeSavedFixture } from './helpers.js';
 
 const workbench = {
   id: 'failed-builds',
@@ -29,7 +29,7 @@ const feedbackWorkbench = {
   }],
 };
 
-async function startBuildWorkbench(t, { enableWrite = true, createIssue, outputSchema, rpcError } = {}) {
+async function startBuildWorkbench(t, { enableWrite = true, createIssue, outputSchema, rpcError, token } = {}) {
   let builds = [
     { id: 42, url: 'https://builds.example/runs/42' },
     { id: 43, url: 'https://builds.example/runs/43' },
@@ -57,9 +57,14 @@ async function startBuildWorkbench(t, { enableWrite = true, createIssue, outputS
         throw rpcError;
       });
     }
-  });
+  }, { token });
   const runner = await startRunner(t, {
-    sources: { ci: { url: sourceUrl, ...(enableWrite && { write: ['create_issue'] }) } },
+    sources: { ci: {
+      url: sourceUrl,
+      ...(enableWrite && { write: ['create_issue'] }),
+      ...(token && { headers: { Authorization: 'Bearer ${TEST_CI_TOKEN}' } }),
+    } },
+    ...(token && { env: { TEST_CI_TOKEN: token } }),
   });
   return { ...runner, writes, setBuilds: rows => { builds = rows; } };
 }
@@ -139,17 +144,30 @@ test('a saved feedback workbench reports the selected update and then zero updat
   assert.match(reopened, /<td>42<\/td><td>reviewed<\/td>/);
 });
 
-test('drafting and opening a workbench only reads, then the clicked row creates an issue in the configured repository', async t => {
-  const { client, writes, setBuilds } = await startBuildWorkbench(t);
+test('a saved string source discovers and writes through authorized HTTP MCP without a chat session', async t => {
+  const { client, url: runnerUrl, dataDir, writes, setBuilds } = await startBuildWorkbench(t, { token: 'test-token' });
+  await writeSavedFixture(dataDir, workbench);
+  const url = new URL('/workbenches/' + workbench.id, runnerUrl).href;
 
+  const listing = await call(client, 'list_source_tools');
+  const [{ source, tools }] = listing.structuredContent.sources;
+  assert.equal(source, 'ci');
+  assert.equal(tools.find(tool => tool.name === 'list_builds').readable, true);
+  assert.equal(tools.find(tool => tool.name === 'create_issue').writable, true);
+  const result = await call(client, 'preview_source_tool', { source, tool: 'list_builds' });
+  assert.deepEqual(result.structuredContent?.value, [
+    { id: 42, url: 'https://builds.example/runs/42' },
+    { id: 43, url: 'https://builds.example/runs/43' },
+  ], result.content[0].text);
   const preview = await call(client, 'preview_workbench_draft', { workbench });
   assert.deepEqual(preview.structuredContent?.actions, [{ id: 'create-issue', label: '创建排查单' }], preview.content[0].text);
-  const { structuredContent: saved } = await call(client, 'save_workbench', { workbench });
-  await client.close();
-  const page = await fetch(saved.url);
+  const page = await fetch(url);
+  assert.equal(page.status, 200);
   const html = await page.text();
   assert.match(html, /创建排查单/);
-  const target = rowAction(html, saved.url, '43');
+  assert.match(html, /href="https:\/\/builds.example\/runs\/42"/);
+  assert.match(html, /href="https:\/\/builds.example\/runs\/43"/);
+  const target = rowAction(html, url, '43');
   assert.ok(target);
   assert.deepEqual(writes, []);
 
@@ -157,12 +175,21 @@ test('drafting and opening a workbench only reads, then the clicked row creates 
     { id: 43, url: 'https://builds.example/runs/43?updated=1' },
     { id: 42, url: 'https://builds.example/runs/42' },
   ]);
-  const clicked = await postAction(target, saved.url);
+  const clicked = await postAction(target, url);
   assert.equal(clicked.status, 200);
   assert.match(await clicked.text(), /href="https:\/\/github\.com\/support\/incident-log\/issues\/7"/);
-  assert.deepEqual(writes, [{
+  const selectedIssue = {
     owner: 'support', repo: 'incident-log', title: '构建失败', body: 'https://builds.example/runs/43?updated=1',
-  }]);
+  };
+  assert.deepEqual(writes, [selectedIssue]);
+
+  const saved = await call(client, 'save_workbench', { workbench });
+  assert.equal(saved.structuredContent?.url, url, saved.content[0].text);
+  await client.close();
+  const reopened = await fetch(url);
+  assert.equal(reopened.status, 200);
+  assert.match(await reopened.text(), /href="https:\/\/builds.example\/runs\/43\?updated=1"/);
+  assert.deepEqual(writes, [selectedIssue]);
 });
 
 test('draft and save reject a write tool that the runner did not explicitly enable', async t => {

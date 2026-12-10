@@ -4,10 +4,17 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { startCopilotBridge } from '../src/copilot.js';
 import { z } from 'zod';
-import { actionTargets, call, postAction, startRunner, startSource } from './helpers.js';
+import { actionTargets, call, postAction, startRunner, startSource, writeSavedFixture } from './helpers.js';
 
 const github = 'github-mcp-server';
 const allowComment = { WORKBENCH_COPILOT_WRITE: 'add_issue_comment' };
+const legacySource = {
+  host: 'github-copilot',
+  session: 'copilot-test-session',
+  server: github,
+  account: 'test-user',
+  accountHost: 'https://github.com',
+};
 
 function fixture({
   sessionId = 'copilot-test-session', account = 'test-user', accountHost = 'https://github.com',
@@ -102,6 +109,65 @@ function commentWorkbench(source, id) {
 async function discover(client) {
   return (await call(client, 'list_source_tools')).structuredContent.sources;
 }
+
+test('a legacy Copilot workbench approves the selected row and upgrades only when explicitly saved', async t => {
+  const { client, dataDir, url: runnerUrl } = await startRunner(t, { env: allowComment });
+  const workbench = commentWorkbench(legacySource);
+  const filename = await writeSavedFixture(dataDir, workbench);
+  const original = await readFile(filename, 'utf8');
+  const url = new URL('/workbenches/' + workbench.id, runnerUrl).href;
+  const approvalRequested = Promise.withResolvers();
+  const approval = Promise.withResolvers();
+  const { session, calls, comments } = fixture({ respondToComment(add) {
+    approvalRequested.resolve();
+    return approval.promise.then(add);
+  } });
+  const bridge = await startCopilotBridge({ session, dataDir });
+  t.after(() => bridge.close());
+
+  const page = await fetch(url);
+  assert.equal(page.status, 200);
+  const html = await page.text();
+  assert.match(html, /Original private issue/);
+  assert.match(html, /Unselected issue/);
+  const target = actionTargets(html, url).find(action => action.searchParams.get('row') === '2');
+  assert.ok(target);
+  const opened = await call(client, 'open_workbench', { id: workbench.id });
+  assert.equal(opened.structuredContent?.url, url, opened.content[0].text);
+  const { source } = opened.structuredContent.rows[0];
+  const [listed] = await discover(client);
+  assert.deepEqual(source, listed.source);
+  assert.equal(await readFile(filename, 'utf8'), original);
+
+  const submitted = postAction(target, url);
+  try {
+    await Promise.race([approvalRequested.promise, submitted.then(response =>
+      assert.fail(`The row action returned HTTP ${response.status} before requesting approval.`))]);
+    assert.deepEqual(comments, { 1: [], 2: [] });
+    assert.deepEqual(calls.filter(request => request.toolName === 'add_issue_comment'), [{
+      serverName: github, toolName: 'add_issue_comment',
+      arguments: { repo: 'owner/comment-test', body: 'Reviewed from workbench', issue_number: 2 },
+    }]);
+  } finally {
+    approval.resolve();
+  }
+  const receipt = await submitted;
+  assert.equal(receipt.status, 200);
+  assert.match(await receipt.text(), /Comment added<a href="https:\/\/example.test\/issues\/2#comment-3"/);
+  assert.deepEqual(comments, { 1: [], 2: ['Reviewed from workbench'] });
+  assert.equal(await readFile(filename, 'utf8'), original);
+
+  const updated = commentWorkbench(source, workbench.id);
+  const saved = await call(client, 'save_workbench', { workbench: updated });
+  assert.equal(saved.structuredContent?.url, url, saved.content[0].text);
+  const definition = JSON.parse(await readFile(filename, 'utf8'));
+  assert.deepEqual(definition, updated);
+  assert.doesNotMatch(JSON.stringify(definition), /copilot-test-session/);
+  const reopened = await fetch(url);
+  assert.equal(reopened.status, 200);
+  assert.match(await reopened.text(), /Original private issue/);
+  assert.deepEqual(comments, { 1: [], 2: ['Reviewed from workbench'] });
+});
 
 test('a discovered host reference binds the saved query and selected row action to Copilot', async t => {
   const { client, dataDir } = await startRunner(t, { env: allowComment });
@@ -330,52 +396,63 @@ test('two saved workbenches read and write through their own simultaneously onli
   assert.match(await page.text(), /First session still online/);
 });
 
-
-test('a saved Copilot source cannot switch to another connection, identity or session', async t => {
-  let directCalls = 0;
-  const directUrl = await startSource(t, mcp => {
-    mcp.registerTool('list_issues', {
-      inputSchema: { repo: z.string() }, annotations: { readOnlyHint: true },
-    }, () => {
-      directCalls++;
-      return { content: [], structuredContent: { issues: [{ number: 2, title: 'Different source' }] } };
+for (const legacy of [false, true]) {
+  test(`a ${legacy ? 'legacy' : 'current'} Copilot source cannot switch to another connection, identity or session`, async t => {
+    let directCalls = 0;
+    const directUrl = await startSource(t, mcp => {
+      mcp.registerTool('list_issues', {
+        inputSchema: { repo: z.string() }, annotations: { readOnlyHint: true },
+      }, () => {
+        directCalls++;
+        return { content: [], structuredContent: { issues: [{ number: 2, title: 'Different source' }] } };
+      });
     });
+    const { client, dataDir, url: runnerUrl } = await startRunner(t, { sources: { [github]: { url: directUrl } }, env: allowComment });
+    const original = fixture();
+    const first = await startCopilotBridge({ session: original.session, dataDir });
+    t.after(() => first.close());
+    const workbench = commentWorkbench(legacySource);
+    const url = new URL('/workbenches/' + workbench.id, runnerUrl).href;
+    if (legacy) {
+      await writeSavedFixture(dataDir, workbench);
+    } else {
+      const listed = await discover(client);
+      const { source } = listed.find(({ source }) => source.adapter === 'github-copilot');
+      const saved = await call(client, 'save_workbench', { workbench: commentWorkbench(source) });
+      assert.equal(saved.structuredContent?.url, url, saved.content[0].text);
+    }
+    const firstPage = await fetch(url);
+    assert.equal(firstPage.status, 200);
+    const [target] = actionTargets(await firstPage.text(), url);
+    assert.ok(target);
+
+    async function assertUnavailable() {
+      for (const page of [await fetch(url), await postAction(target, url)]) {
+        assert.equal(page.status, 502);
+        const body = await page.text();
+        assert.match(body, /Return to the original GitHub Copilot session.*preview and save the workbench with the new source/);
+        assert.doesNotMatch(body, /copilot-test-session/);
+      }
+    }
+
+    const originalCalls = original.calls.length;
+    original.replaceSource();
+    await assertUnavailable();
+    assert.equal(original.calls.length, originalCalls);
+    await first.close();
+    await assertUnavailable();
+
+    for (const options of [{ sessionId: 'new-session' }, { account: 'other-user' }, { accountHost: 'https://github.example' }]) {
+      const alternate = fixture(options);
+      const replacement = await startCopilotBridge({ session: alternate.session, dataDir });
+      try {
+        await assertUnavailable();
+        assert.equal(alternate.calls.length, 0);
+      } finally {
+        await replacement.close();
+      }
+    }
+
+    assert.equal(directCalls, 0);
   });
-  const { client, dataDir } = await startRunner(t, { sources: { [github]: { url: directUrl } }, env: allowComment });
-  const original = fixture();
-  const first = await startCopilotBridge({ session: original.session, dataDir });
-  t.after(() => first.close());
-  const listed = await discover(client);
-  const { source } = listed.find(({ source }) => source.adapter === 'github-copilot');
-  const saved = await call(client, 'save_workbench', { workbench: commentWorkbench(source) });
-  const url = saved.structuredContent.url;
-  const [target] = actionTargets(await (await fetch(url)).text(), url);
-
-  async function assertUnavailable() {
-    for (const page of [await fetch(url), await postAction(target, url)]) {
-      assert.equal(page.status, 502);
-      const body = await page.text();
-      assert.match(body, /Return to the original GitHub Copilot session.*preview and save the workbench with the new source/);
-      assert.doesNotMatch(body, /copilot-test-session/);
-    }
-  }
-
-  original.replaceSource();
-  await assertUnavailable();
-  assert.equal(original.calls.length, 2);
-  await first.close();
-  await assertUnavailable();
-
-  for (const options of [{ sessionId: 'new-session' }, { account: 'other-user' }, { accountHost: 'https://github.example' }]) {
-    const alternate = fixture(options);
-    const replacement = await startCopilotBridge({ session: alternate.session, dataDir });
-    try {
-      await assertUnavailable();
-      assert.equal(alternate.calls.length, 0);
-    } finally {
-      await replacement.close();
-    }
-  }
-
-  assert.equal(directCalls, 0);
-});
+}
