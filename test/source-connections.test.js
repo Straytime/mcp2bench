@@ -153,6 +153,88 @@ test('an API key survives restart and a saved action writes only after local per
   assert.deepEqual(writes, [{ id: 42 }]);
 });
 
+test('the connection page can grant read access to a verified tool without an annotation', async t => {
+  const token = 'fixture-read-token';
+  const sourceUrl = await startSource(t, mcp => {
+    mcp.registerTool('search_builds', {}, () => ({
+      content: [{ type: 'text', text: '[{"id":42}]' }],
+    }));
+    mcp.registerTool('create_build', { annotations: { readOnlyHint: false } }, () => ({ content: [] }));
+  }, { token });
+  const { client } = await startRunner(t);
+  const { source, connectionUrl } = (await call(client, 'request_source_connection', { url: sourceUrl })).structuredContent;
+  const form = (await openPage(connectionUrl)).querySelector('form:has([name=credential])');
+  assert.equal((await submit(form, { type: 'bearer', credential: token })).status, 200);
+  const preview = () => call(client, 'preview_source_tool', { source, tool: 'search_builds' });
+  assert.match((await preview()).content[0].text, /not enabled for read/);
+  const page = await openPage(connectionUrl);
+  const permissions = page.querySelector('form:has([name=read])');
+  assert.deepEqual([...permissions.querySelectorAll('[name=read]')].map(input => input.value), ['search_builds']);
+  assert.equal((await submit(permissions, { operation: 'permissions', read: 'create_build' })).status, 502);
+  assert.equal((await submit(permissions, { operation: 'permissions', read: 'search_builds', write: 'search_builds' })).status, 502);
+  assert.equal((await submit(permissions, { operation: 'permissions', read: 'search_builds' })).status, 200);
+  assert.deepEqual((await preview()).structuredContent.value, [{ id: 42 }]);
+  const { tools } = (await call(client, 'request_source_connection', { source })).structuredContent;
+  assert.deepEqual(tools.map(({ name, readable, writable }) => ({ name, readable, writable })), [
+    { name: 'search_builds', readable: true, writable: false },
+    { name: 'create_build', readable: false, writable: false },
+  ]);
+});
+
+test('a saved workbench links to its manual connection when discovery or a call is denied', async t => {
+  const token = 'fixture-revocable-token';
+  let rejectedMethod;
+  let loseReply = false;
+  let writes = 0;
+  const sourceUrl = await startSource(t, (mcp, dropReply) => {
+    mcp.registerTool('list_builds', { annotations: { readOnlyHint: true } }, () => ({
+      content: [{ type: 'text', text: '[{"id":42}]' }],
+    }));
+    mcp.registerTool('mark_reviewed', {}, () => {
+      writes++;
+      if (loseReply) dropReply();
+      return { content: [] };
+    });
+  }, {
+    token,
+    rejectCall: ({ method, params }) => {
+      if (rejectedMethod && method === rejectedMethod) return 401;
+      if (rejectedMethod && params?.name === rejectedMethod) return 403;
+    },
+  });
+  const { client } = await startRunner(t);
+  const { source, connectionUrl } = (await call(client, 'request_source_connection', { url: sourceUrl })).structuredContent;
+  const credential = (await openPage(connectionUrl)).querySelector('form:has([name=credential])');
+  assert.equal((await submit(credential, { type: 'bearer', credential: token })).status, 200);
+  const permissions = (await openPage(connectionUrl)).querySelector('form:has([name=write])');
+  assert.equal((await submit(permissions, { operation: 'permissions', write: 'mark_reviewed' })).status, 200);
+  const saved = await call(client, 'save_workbench', { workbench: {
+    id: 'reconnect-builds', title: 'Build review', query: { source, tool: 'list_builds' }, rowKey: '/id',
+    columns: [{ label: 'Build', path: '/id' }],
+    actions: [{ id: 'review', label: 'Mark reviewed', source, tool: 'mark_reviewed', rowArgs: {}, resultUrlPath: '/url' }],
+  } });
+  assert.equal(saved.isError, undefined, saved.content[0].text);
+  const { url } = saved.structuredContent;
+  const [action] = actionTargets(await (await fetch(url)).text(), url);
+
+  for (const method of ['tools/list', 'list_builds', 'mark_reviewed']) {
+    rejectedMethod = method;
+    const response = method === 'mark_reviewed' ? await postAction(action, url) : await fetch(url);
+    assert.equal(response.status, 502);
+    const page = new JSDOM(await response.text(), { url }).window.document;
+    assert.equal(page.querySelector('a[href$="/connect"]')?.href, connectionUrl);
+    assert.match(page.body.textContent, /Authorization rejected/);
+    assert.doesNotMatch(page.body.textContent, /操作结果不确定/);
+  }
+  assert.equal(writes, 0);
+  rejectedMethod = undefined;
+  loseReply = true;
+  const uncertain = await postAction(action, url);
+  assert.equal(uncertain.status, 502);
+  assert.match(await uncertain.text(), /操作结果不确定/);
+  assert.equal(writes, 1);
+});
+
 test('a credential submitted for a confirmed endpoint does not reach a redirect target', async t => {
   let redirected = false;
   const external = createServer((request, response) => {

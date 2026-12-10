@@ -21,12 +21,14 @@ function cursorFixture({ signedIn = true } = {}) {
   const writes = [];
   const launches = [];
   const key = 'private-fixture-cursor-key';
+  const otherKey = 'private-fixture-cursor-other-key';
   let accountId = 781;
   let finishLogin;
   const sdk = {
     ambientKey: () => signedIn ? key : undefined,
     identify: async options => {
-      assert.equal(options.apiKey, key);
+      assert.ok([key, otherKey].includes(options.apiKey));
+      if (options.apiKey === otherKey) return { userId: 352, userEmail: 'staging@example.test' };
       return { userId: accountId, userEmail: 'release@example.test' };
     },
     login({ openBrowser, store, onLoginUrl, signal }) {
@@ -35,29 +37,35 @@ function cursorFixture({ signedIn = true } = {}) {
       assert.equal(store, null);
       onLoginUrl('https://cursor.com/loginDeepControl?fixture=login-challenge');
       return new Promise((resolve, reject) => {
-        finishLogin = () => resolve({ apiKey: key, apiKeyExpiresAtMs: Date.now() + 60_000 });
+        finishLogin = useOtherAccount => resolve({
+          apiKey: useOtherAccount ? otherKey : key, apiKeyExpiresAtMs: Date.now() + 60_000,
+        });
         signal.addEventListener('abort', () => reject(signal.reason), { once: true });
       });
     },
     async serve(directory, options) {
       assert.equal(options.host, '127.0.0.1');
       assert.equal(options.port, 0);
-      assert.equal(options.apiKey, key);
+      assert.ok([key, otherKey].includes(options.apiKey));
+      const staging = options.apiKey === otherKey;
       assert.ok(options.authToken);
       const selectedConnector = await readFile(join(directory, 'bot', 'host-connections', 'account.ts'), 'utf8');
-      assert.match(selectedConnector, /servers: \["(?:Build dashboard|Missing dashboard)"\]/);
+      assert.match(selectedConnector, /servers: \["(?:Build dashboard|Staging dashboard|Missing dashboard)"\]/);
+      const missing = selectedConnector.includes('Missing dashboard') || selectedConnector.includes('Staging dashboard') !== staging;
       const launch = { closed: false };
       launches.push(launch);
       return {
         async callTool(...parameters) {
           assert.ok(parameters.length <= 2, 'The tool call must not receive a model session.');
           const [name, input] = parameters;
-          if (name === 'discover') return { result: { tools: selectedConnector.includes('Missing dashboard') ? [] : [
+          if (name === 'discover') return { result: { tools: missing ? [] : [
             { name: 'list_builds', inputSchema: { type: 'object' }, annotations: { readOnlyHint: true } },
             { name: 'mark_reviewed', inputSchema: { type: 'object', properties: { id: { type: 'integer' } }, required: ['id'] } },
           ] } };
           if (input.name === 'list_builds') {
-            return { result: { reply: { content: [{ type: 'text', text: JSON.stringify([{ id: 42, branch: 'release', reviewed: writes.length > 0 }]) }] } } };
+            return { result: { reply: { content: [{ type: 'text', text: JSON.stringify([{
+              id: 42, branch: staging ? 'staging' : 'release', reviewed: writes.length > 0,
+            }]) }] } } };
           }
           assert.equal(input.name, 'mark_reviewed');
           writes.push(input.args);
@@ -68,7 +76,7 @@ function cursorFixture({ signedIn = true } = {}) {
     },
   };
   return {
-    sdk, key, writes, launches, finishLogin: () => finishLogin(), switchAccount: () => { accountId = 352; },
+    sdk, key, writes, launches, finishLogin: useOtherAccount => finishLogin(useOtherAccount), switchAccount: () => { accountId = 352; },
   };
 }
 
@@ -153,7 +161,7 @@ test('the same workbench source resumes after official Cursor browser sign-in an
   assert.doesNotMatch(JSON.stringify(ready), new RegExp(fixture.key));
   if (process.platform !== 'win32') {
     assert.equal((await stat(join(first.dataDir, 'cursor'))).mode & 0o777, 0o700);
-    assert.equal((await stat(join(first.dataDir, 'cursor', 'auth.json'))).mode & 0o777, 0o600);
+    assert.equal((await stat(join(first.dataDir, 'cursor', 'account-781.json'))).mode & 0o777, 0o600);
   }
   await first.client.close();
   const port = first.server.address().port;
@@ -188,4 +196,80 @@ test('a missing Cursor connector connects directly on the original source refere
   assert.equal(ready.status, 'ready');
   const preview = await call(client, 'preview_source_tool', { source, tool: 'list_builds' });
   assert.deepEqual(preview.structuredContent.value, [{ id: 19, branch: 'direct' }]);
+});
+
+test('a Cursor source keeps its grant while a suggested fallback URL is corrected and verified', async t => {
+  const token = 'private-fixture-fallback-token';
+  const sourceUrl = await startSource(t, mcp => {
+    mcp.registerTool('list_builds', { annotations: { readOnlyHint: true } }, () => ({
+      content: [{ type: 'text', text: '[{"id":19,"branch":"direct"}]' }],
+    }));
+  }, { token });
+  const incorrectUrl = new URL('/incorrect', sourceUrl).href;
+  const fixture = cursorFixture();
+  const { client } = await startRunner(t, { cursorSdk: fixture.sdk });
+  const { source, connectionUrl } = (await call(client, 'request_source_connection', {
+    cursorConnector: 'Build dashboard', url: incorrectUrl,
+  })).structuredContent;
+  const page = await openPage(connectionUrl);
+  const permissions = page.querySelector('form:has([name=write])');
+  assert.equal((await submit(permissions, { operation: 'permissions', write: 'mark_reviewed' })).status, 200);
+  const endpoint = page.querySelector('form:has([name=url])');
+  assert.equal(endpoint.querySelector('[name=url]').value, incorrectUrl);
+  assert.equal((await submit(endpoint, { operation: 'endpoint', url: sourceUrl })).status, 200);
+  const candidate = (await openPage(connectionUrl)).querySelector('form:has([name=credential])');
+  assert.equal((await submit(candidate, { type: 'bearer', credential: 'incorrect-token' })).status, 502);
+  const current = (await call(client, 'request_source_connection', { source })).structuredContent;
+  assert.equal(current.source, source);
+  assert.equal(current.account.id, 781);
+  assert.equal(current.tools.find(tool => tool.name === 'mark_reviewed').writable, true);
+  assert.equal((await submit(candidate, { type: 'bearer', credential: token })).status, 200);
+  const direct = (await call(client, 'request_source_connection', { source })).structuredContent;
+  assert.equal(direct.source, source);
+  assert.deepEqual(direct.connection, { method: 'bearer', endpoint: sourceUrl });
+  assert.equal(direct.account, undefined);
+  const connected = await openPage(connectionUrl);
+  assert.match(connected.body.textContent, /当前连接.*Bearer/);
+  assert.equal(connected.querySelector('[name=url]'), null);
+  assert.equal((await submit(endpoint, { operation: 'endpoint', url: incorrectUrl })).status, 502);
+  const preview = await call(client, 'preview_source_tool', { source, tool: 'list_builds' });
+  assert.deepEqual(preview.structuredContent.value, [{ id: 19, branch: 'direct' }]);
+});
+
+test('confirming another Cursor account preserves the saved workbench and rejects rebinding its original source', async t => {
+  const fixture = cursorFixture({ signedIn: false });
+  const first = await startRunner(t, { cursorSdk: fixture.sdk });
+  const reserve = async cursorConnector => (await call(first.client, 'request_source_connection', { cursorConnector })).structuredContent;
+  const confirm = async (connection, useOtherAccount) => {
+    const form = (await openPage(connection.connectionUrl)).querySelector('form:has([value=cursor])');
+    assert.equal((await submit(form, { operation: 'cursor' })).status, 200);
+    fixture.finishLogin(useOtherAccount);
+  };
+  const release = await reserve('Build dashboard');
+  await confirm(release);
+  await t.waitFor(async () => assert.match((await openPage(release.connectionUrl)).body.textContent, /已连接/));
+  const saved = await call(first.client, 'save_workbench', { workbench: {
+    id: 'cursor-release', title: 'Release builds', query: { source: release.source, tool: 'list_builds' },
+    columns: [{ label: 'Branch', path: '/branch' }],
+  } });
+  const staging = await reserve('Staging dashboard');
+  assert.equal(staging.status, 'connection_required');
+  await confirm(staging, true);
+  await t.waitFor(async () => assert.match((await openPage(staging.connectionUrl)).body.textContent, /已连接/));
+  await confirm(release, true);
+  await t.waitFor(async () => assert.match((await openPage(release.connectionUrl)).body.textContent, /Cursor account changed/));
+
+  const port = first.server.address().port;
+  await first.client.close();
+  await stop(first.server);
+  const { client } = await startRunner(t, { dataDir: first.dataDir, port, cursorSdk: fixture.sdk });
+  assert.match((await openPage(saved.structuredContent.url)).querySelector('tbody').textContent, /release/);
+  const value = (await call(client, 'preview_source_tool', { source: staging.source, tool: 'list_builds' })).structuredContent.value;
+  assert.equal(value[0].branch, 'staging');
+  const available = (await call(client, 'list_source_tools')).structuredContent.sources;
+  assert.equal(available.find(({ source }) => source === release.source).account.id, 781);
+  assert.equal(available.find(({ source }) => source === staging.source).account.id, 352);
+  const newSource = (await call(client, 'request_source_connection', { cursorConnector: 'Staging dashboard' })).structuredContent;
+  assert.equal(newSource.status, 'ready');
+  assert.equal(newSource.account.id, 352);
 });

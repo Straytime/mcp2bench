@@ -184,7 +184,7 @@ async function handleSourceConnection(request, response, sources, reference, sea
       return;
     }
     if (operation === 'permissions') {
-      const tools = await sources.allowWrites(source, fields.getAll('write'));
+      const tools = await sources.setToolPermissions(source, { read: fields.getAll('read'), write: fields.getAll('write') });
       sendPage(response, 200, sourceConnectionPage(source, { tools, permissionsSaved: true }));
       return;
     }
@@ -226,14 +226,14 @@ function manualCredential(fields) {
 
 function createWorkbenchMcp({ sources, store, baseUrl, crops }) {
   const mcp = new McpServer({ name: 'mcp2bench', version: '0.1.0' }, {
-    instructions: 'To build a workbench, list external tools, preview a source read, map the returned records into columns, preview the draft, then save and share its web address. For a new remote MCP or a source that needs reconnecting, request a source connection and share its local connection URL. Ask the user to return to the same task after connecting and reuse the same source reference. Use writable tools only as row actions on saved workbenches.',
+    instructions: 'To build a workbench, list external tools, preview a source read, map the returned records into columns, preview the draft, then save and share its web address. If a source needs a connection or tool permissions, share its local connection URL. Ask the user to return to the same task after connecting and reuse the same source reference. Ask the user to enable only verified read-only tools for queries when annotations are missing. Use writable tools only as row actions on saved workbenches.',
   });
   const summary = ({ id, title }) => ({ id, title, url: `${baseUrl}/workbenches/${id}` });
 
   registerTool(mcp, 'list_source_tools', 'List configured external MCP sources and their advertised tools or connection errors.', {}, async () => ({
     sources: await sources.list(),
   }));
-  registerTool(mcp, 'request_source_connection', 'Select an existing Cursor dashboard MCP by its connector name (cursorConnector), reserve a remote Streamable HTTP MCP URL, or reopen a source by reference. Share the local connection URL if needed. Credentials belong on that page.', sourceConnectionRequest, async inputs => {
+  registerTool(mcp, 'request_source_connection', 'Select a Cursor account MCP by its exact Dashboard connector name. Use the name shown in the host when it matches the Dashboard entry, or ask the user for that name. Reserve a remote Streamable HTTP URL for a direct connection or as a fallback on the same Cursor source. Reopen an existing source by its reference. Share the local connection page for sign-in, credentials, or tool permissions.', sourceConnectionRequest, async inputs => {
     const source = inputs.source ? await sources.connection(inputs.source) : await sources.reserveConnection(inputs);
     if (!source) throw new Error(`Source "${inputs.source}" was not reserved by the runner.`);
     return sources.describeConnection(source);

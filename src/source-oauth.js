@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { UnauthorizedError } from '@modelcontextprotocol/sdk/client/auth.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 
 const attemptLifetime = 10 * 60 * 1000;
@@ -40,7 +41,7 @@ function oauthOptions(credential, { attempt, saveTokens, refresh = true } = {}) 
     codeVerifier: () => attempt?.verifier,
     saveCodeVerifier: verifier => { if (attempt) attempt.verifier = verifier; },
     redirectToAuthorization: url => {
-      if (!attempt || !canUseOAuthUrl(url)) throw new Error('OAuth consent required.');
+      if (!attempt || !canUseOAuthUrl(url)) throw new UnauthorizedError('OAuth consent required.');
       attempt.authorizationUrl = url.href;
     },
   };

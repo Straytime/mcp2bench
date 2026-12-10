@@ -1,12 +1,13 @@
 import { readFile } from 'node:fs/promises';
+import { UnauthorizedError } from '@modelcontextprotocol/sdk/client/auth.js';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import { StreamableHTTPClientTransport, StreamableHTTPError } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { AjvJsonSchemaValidator } from '@modelcontextprotocol/sdk/validation/ajv';
 import { CallToolResultSchema, ErrorCode, McpError } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
 import { copilotSourceReference, CopilotRejection, createCopilotSources, normalizeLegacyCopilotSource } from './copilot.js';
 import { createCursorSources } from './cursor-sources.js';
-import { canAllowWrite, createSourceConnectionStore } from './source-connections.js';
+import { canAllowRead, canAllowWrite, canEditEndpoint, createSourceConnectionStore, SourceConnectionError } from './source-connections.js';
 import { createSourceOAuth } from './source-oauth.js';
 
 export const sourceReference = z.union([z.string().min(1), copilotSourceReference])
@@ -36,6 +37,15 @@ const writeResultSchema = CallToolResultSchema.transform(result =>
   result.isError ? { ...result, structuredContent: undefined } : result);
 
 const argsValidator = schema => new AjvJsonSchemaValidator().getValidator(schema);
+
+class SourceAuthorizationError extends SourceConnectionError {}
+
+function authorizationRejection(error) {
+  if (error instanceof StreamableHTTPError && [401, 403].includes(error.code)) {
+    return `Authorization rejected (HTTP ${error.code}).`;
+  }
+  if (error instanceof UnauthorizedError) return 'OAuth authorization is required.';
+}
 
 export async function createSources(sourcesFile, env, dataDir, connectionUrl, cursorSdk) {
   const copilot = createCopilotSources(dataDir);
@@ -75,32 +85,29 @@ export async function createSources(sourcesFile, env, dataDir, connectionUrl, cu
 
   async function withManagedSource(source, run) {
     const { credential } = source;
-    if (!credential) throw new Error(`Source "${source.label}" needs a connection. Open ${connectionUrl(source.source)}.`);
+    const reconnectUrl = connectionUrl(source.source);
+    if (!credential) throw new SourceConnectionError(source, 'This source needs a connection.', reconnectUrl);
     if (credential.type === 'cursor') {
       const { callTool, tools } = await cursor.discover(source);
       return run((params, schema = CallToolResultSchema) => callTool(params, schema), describeTools(tools, source));
     }
-    if (credential.type === 'oauth') {
-      const reconnectUrl = connectionUrl(source.source);
-      return withHttpSource(source, oauth.options(source), run, () => {
-        throw Object.assign(new Error(`Source "${source.label}" could not validate OAuth. Reconnect at ${reconnectUrl}.`), {
-          reconnectUrl,
-        });
-      });
-    }
-    const headers = credential.type === 'bearer'
-      ? { Authorization: `Bearer ${credential.value}` }
-      : { [credential.header]: credential.value };
-    const options = {
-      requestInit: { headers },
+    const usingOAuth = credential.type === 'oauth';
+    const options = usingOAuth ? oauth.options(source) : {
+      requestInit: { headers: credential.type === 'bearer' ? { Authorization: `Bearer ${credential.value}` } :
+        { [credential.header]: credential.value } },
       fetch: (url, init) => fetch(url, { ...init, redirect: 'error' }),
     };
-    return withHttpSource(source, options, run, error => {
-      const detail = [401, 403].includes(error.code)
-        ? `Authorization rejected (HTTP ${error.code}).`
-        : 'Could not discover tools. Check the MCP endpoint URL and try again.';
-      throw new Error(`Source "${source.label}": ${detail} Open ${connectionUrl(source.source)}.`);
-    });
+    return withHttpSource(source, options, run,
+      error => {
+        const detail = authorizationRejection(error) ?? (usingOAuth ? 'Could not validate OAuth.' :
+          'Could not discover tools. Check the MCP endpoint URL and try again.');
+        throw new SourceConnectionError(source, detail, reconnectUrl);
+      },
+      error => {
+        const detail = authorizationRejection(error);
+        if (detail) throw new SourceAuthorizationError(source, detail, reconnectUrl);
+        throw error;
+      });
   }
 
   async function withSource(source, run) {
@@ -130,12 +137,18 @@ export async function createSources(sourcesFile, env, dataDir, connectionUrl, cu
   }
 
   async function describeConnection(record) {
-    const { source, label, cursorConnector, credential } = record;
+    const { source, label, cursorConnector, credential, url } = record;
     const reference = { source, label, connectionUrl: connectionUrl(source), cursorConnector };
-    if (credential?.type === 'cursor') reference.account = credential.account;
     if (!credential) {
       const error = record.cursorError && `${record.cursorError} Open ${reference.connectionUrl}.`;
       return { ...reference, status: 'connection_required', error };
+    }
+    if (credential.type === 'cursor') {
+      reference.account = credential.account;
+      reference.connection = { method: 'cursor' };
+    } else {
+      const endpoint = new URL(url);
+      reference.connection = { method: credential.type, endpoint: endpoint.origin + endpoint.pathname };
     }
     try {
       const tools = await connections.withConnection(record.source, current =>
@@ -168,9 +181,12 @@ export async function createSources(sourcesFile, env, dataDir, connectionUrl, cu
       signal.throwIfAborted();
       const { account } = await cursor.discover(record, login.apiKey);
       signal.throwIfAborted();
-      await cursor.saveLogin(login);
-      const write = record.credential?.type === 'cursor' ? record.write : [];
-      await connections.save({ ...record, cursorError: undefined, credential: { type: 'cursor', account }, read: [], write });
+      await cursor.saveLogin(login, account);
+      const keepPermissions = record.credential?.type === 'cursor';
+      await connections.save({
+        ...record, cursorError: undefined, credential: { type: 'cursor', account },
+        read: keepPermissions ? record.read : [], write: keepPermissions ? record.write : [],
+      });
       oauth.cancel(source.source);
     })).catch(error => {
       state.error = error.detail ?? 'Cursor 账号确认未完成。请重试或直接连接 MCP。';
@@ -216,9 +232,12 @@ export async function createSources(sourcesFile, env, dataDir, connectionUrl, cu
     startCursorLogin,
     cancelCursorLogin,
     setSourceEndpoint(source, url) {
-      return connections.withConnection(source.source, current => {
-        if (!current.cursorConnector || current.url) throw new Error('此来源的 MCP 地址已确定。');
-        return connections.save({ ...current, url: new URL(url).href });
+      return connections.withConnection(source.source, async current => {
+        if (!canEditEndpoint(current)) throw new Error('此来源的 MCP 地址已确定。');
+        const endpoint = new URL(url).href;
+        if (endpoint === current.url) return;
+        await connections.save({ ...current, url: endpoint });
+        oauth.cancel(current.source);
       });
     },
     completeConnection(source, credential) {
@@ -232,12 +251,15 @@ export async function createSources(sourcesFile, env, dataDir, connectionUrl, cu
         return tools;
       });
     },
-    allowWrites(source, write) {
+    setToolPermissions(source, { read, write }) {
       return connections.withConnection(source.source, async current => {
         const tools = await withManagedSource(current, (_, tools) => tools);
+        const unclassified = new Set(tools.filter(canAllowRead).map(tool => tool.name));
         const available = new Set(tools.filter(canAllowWrite).map(tool => tool.name));
+        if (!read.every(name => unclassified.has(name))) throw new Error('只能为未标明读写类型的工具授予只读权限。');
         if (!write.every(name => available.has(name))) throw new Error('只能勾选来源提供的写入工具。');
-        const record = { ...current, write };
+        if (read.some(name => write.includes(name))) throw new Error('同一工具只能选择一种权限。');
+        const record = { ...current, read, write };
         await connections.save(record);
         return describeTools(tools, record);
       });
@@ -271,7 +293,8 @@ export async function createSources(sourcesFile, env, dataDir, connectionUrl, cu
         try {
           result = await callTool({ name: tool, arguments: args }, writeResultSchema);
         } catch (error) {
-          if (error instanceof CopilotRejection || (error instanceof McpError && !noReplyMessages.includes(error.message))) {
+          if (error instanceof SourceAuthorizationError || error instanceof CopilotRejection ||
+              (error instanceof McpError && !noReplyMessages.includes(error.message))) {
             throw error;
           }
           return { status: 'no-reply' };
@@ -282,12 +305,12 @@ export async function createSources(sourcesFile, env, dataDir, connectionUrl, cu
   };
 }
 
-async function withHttpSource(source, options, run, discoveryError) {
+async function withHttpSource(source, options, run, discoveryError, callError) {
   const transport = new StreamableHTTPClientTransport(new URL(source.url), options);
   const client = new Client({ name: 'mcp2bench', version: '0.1.0' });
   try {
     const tools = await client.connect(transport).then(() => discover(client)).catch(discoveryError);
-    return await run((...params) => client.callTool(...params), describeTools(tools, source));
+    return await run((...params) => client.callTool(...params).catch(callError), describeTools(tools, source));
   } finally {
     try {
       await transport.terminateSession();
@@ -304,7 +327,8 @@ function describeTools(tools, source = {}) {
     return {
       ...tool,
       writable,
-      readable: !writable && (tool.annotations?.readOnlyHint === true || source.read?.includes(tool.name) === true),
+      readable: !writable && (tool.annotations?.readOnlyHint === true ||
+        (canAllowRead(tool) && source.read?.includes(tool.name) === true)),
     };
   });
 }

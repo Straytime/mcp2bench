@@ -1,11 +1,13 @@
 import { randomBytes } from 'node:crypto';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { SourceConnectionError } from './source-connections.js';
 
 const backendUrl = 'https://api2.cursor.sh';
 const loginHosts = new Set(['cursor.com', 'www.cursor.com', 'grok.com', 'www.grok.com']);
+const needsSignIn = 'Connect your Cursor account or use the direct MCP connection.';
 
 async function loadSdk() {
   const [{ Cursor, FileCredentialStore }, { serve, resolveApiKeySync }] = await Promise.all([
@@ -24,10 +26,26 @@ async function loadSdk() {
 
 export function createCursorSources({ sdk, dataDir, connectionUrl }) {
   let provider;
-  let store;
+  let storeType;
   const getSdk = () => sdk ?? (provider ??= loadSdk());
-  const getStore = () => store ??= import('@cursor/sdk').then(({ FileCredentialStore }) =>
-    new FileCredentialStore(join(dataDir, 'cursor', 'auth.json')));
+  const directory = join(dataDir, 'cursor');
+  const preferredAccountFile = join(directory, 'active-account');
+  const accountFilename = id => `account-${id}.json`;
+  async function store(filename) {
+    const FileCredentialStore = await (storeType ??= import('@cursor/sdk').then(sdk => sdk.FileCredentialStore));
+    return new FileCredentialStore(join(directory, filename));
+  }
+  async function savedKey(filename) {
+    const saved = await (await store(filename)).load();
+    if (saved && saved.apiKeyExpiresAtMs > Date.now()) return saved.apiKey;
+  }
+  async function preferredAccountId() {
+    try {
+      return Number(await readFile(preferredAccountFile, 'utf8'));
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+    }
+  }
   const runtimes = new Map();
 
   function runtime(apiKey, connector, serve) {
@@ -43,26 +61,46 @@ export function createCursorSources({ sdk, dataDir, connectionUrl }) {
   }
 
   function reconnect(source, detail) {
-    const reconnectUrl = connectionUrl(source.source);
-    return Object.assign(new Error(`Source "${source.label}": ${detail} Open ${reconnectUrl}.`), { detail, reconnectUrl });
+    return new SourceConnectionError(source, detail, connectionUrl(source.source));
+  }
+
+  async function identify(source, sdk, explicitKey) {
+    const bound = source.credential?.type === 'cursor' ? source.credential.account.id : undefined;
+    const preferred = bound ?? (explicitKey ? undefined : await preferredAccountId());
+    const candidates = explicitKey ? [() => explicitKey] : [
+      () => Number.isSafeInteger(preferred) ? savedKey(accountFilename(preferred)) : undefined,
+      () => savedKey('auth.json'), // Existing runners used a single file.
+      () => sdk.ambientKey(),
+    ];
+    let mismatched = false;
+    for (const candidate of candidates) {
+      try {
+        const apiKey = await candidate();
+        if (!apiKey) continue;
+        const user = await sdk.identify({ apiKey });
+        if (!Number.isSafeInteger(user?.userId)) continue;
+        if (bound === undefined || bound === user.userId) {
+          return { apiKey, account: { id: user.userId, email: user.userEmail } };
+        }
+        mismatched = true;
+      } catch {
+        // SDK errors can contain credential or account transport details.
+      }
+    }
+    if (mismatched) {
+      throw reconnect(source, 'Cursor account changed. Sign in to the original account or request a new source.');
+    }
+    throw reconnect(source, needsSignIn);
   }
 
   async function discover(source, explicitKey) {
-    let sdk, apiKey, user;
+    let sdk;
     try {
       sdk = await getSdk();
-      const saved = explicitKey ? null : await (await getStore()).load();
-      const savedKey = saved && saved.apiKeyExpiresAtMs > Date.now() ? saved.apiKey : undefined;
-      apiKey = explicitKey ?? savedKey ?? await sdk.ambientKey();
-      if (apiKey) user = await sdk.identify({ apiKey });
     } catch {
-      // SDK errors can contain credential or account transport details.
+      throw reconnect(source, needsSignIn);
     }
-    if (user?.userId == null) throw reconnect(source, 'Connect your Cursor account or use the direct MCP connection.');
-    const account = { id: user.userId, email: user.userEmail };
-    if (source.credential?.type === 'cursor' && source.credential.account.id !== account.id) {
-      throw reconnect(source, 'Cursor account changed. Sign in to the original account or request a new source.');
-    }
+    const { apiKey, account } = await identify(source, sdk, explicitKey);
 
     let handle, tools;
     try {
@@ -96,8 +134,11 @@ export function createCursorSources({ sdk, dataDir, connectionUrl }) {
         },
       });
     },
-    async saveLogin({ apiKey, apiKeyExpiresAtMs, email }) {
-      await (await getStore()).save({ version: 1, backendUrl, apiKey, apiKeyExpiresAtMs, email, createdAtMs: Date.now() });
+    async saveLogin({ apiKey, apiKeyExpiresAtMs, email }, account) {
+      await (await store(accountFilename(account.id))).save({
+        version: 1, backendUrl, apiKey, apiKeyExpiresAtMs, email, createdAtMs: Date.now(),
+      });
+      await writeFile(preferredAccountFile, String(account.id), { mode: 0o600 });
     },
     async close() {
       const active = [...runtimes.values()];

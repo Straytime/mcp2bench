@@ -2,11 +2,11 @@
 
 [Read in Simplified Chinese](README.zh-CN.md)
 
-MCP2bench turns MCP tools into local workbenches you can open and use in a browser. Describe a workflow to an agent, preview a table with live data, and save it at a reusable address. Keep the runner online to read current data and run row actions. A workbench that uses a host connection also needs its original host session online.
+MCP2bench turns MCP tools into local workbenches you can open and use in a browser. Describe a workflow to an agent, preview a table with live data, and save it at a reusable address. Keep the runner online to read current data and run row actions. Workbenches that use a GitHub Copilot connection also need the original Copilot session online.
 
 ## Start the runner
 
-Use Node.js 22 or later. Install dependencies and start the runner from the project directory.
+Use Node.js 22.13 or later. Install dependencies and start the runner from the project directory.
 
 ```sh
 npm ci
@@ -17,7 +17,7 @@ npm start
 
 ## Connect an agent
 
-The agent connects to MCP2bench at `http://127.0.0.1:4321/mcp` over Streamable HTTP. The runner can call external MCP tools through a direct connection or an online host session.
+The agent connects to MCP2bench at `http://127.0.0.1:4321/mcp` over Streamable HTTP. The runner can call external MCP tools through a Cursor account, a direct connection, or an online Copilot session.
 
 ### Cursor
 
@@ -31,6 +31,12 @@ Open the local project you want to use for the agent chat. Add the `mcp2bench` e
 }
 ```
 
+1. Connect the service under MCP in your Cursor Dashboard. Ask the Agent to use that connector by its exact Dashboard name. The Agent passes it as `cursorConnector` to `request_source_connection`. The Agent can use the name shown in the host when it matches the Dashboard entry. [Cursor Dashboard](https://cursor.com/dashboard)
+2. If the runner needs to confirm your Cursor account, open the local connection page shared by the Agent. Choose **连接 Cursor 账号**, open the official Cursor sign-in link, and approve the account there. Return to the local page to check the connector and account.
+3. On that page, allow writes only for the tools you intend to use as row actions. When a tool lacks a read-only annotation, enable it for queries only if you have verified it is read-only. Return to the same chat and tell the Agent the source is ready.
+
+Saved workbenches use the confirmed Cursor connector and account while the runner is online. You can close the Cursor chat. If the service was configured only on the desktop or the Dashboard connector is unavailable, use the direct MCP steps below on the same connection page.
+
 ### Codex
 
 Register the runner, then reload the MCP configuration or open a new chat.
@@ -41,7 +47,13 @@ codex mcp add mcp2bench --url http://127.0.0.1:4321/mcp
 
 The agent uses `list_source_tools` to find the runner's connected tools and `preview_source_tool` to inspect live results. It then calls `preview_workbench_draft` and `save_workbench`. Approve the save if the agent host prompts you. The saved address opens directly in a browser. Use `list_workbenches` to find it again.
 
-Use the `source` from `list_source_tools` in queries and actions. Direct HTTP MCPs use the configured connection name, such as `"openai-docs"`, and the runner uses the configured authorization for reads and row actions from the standalone page. Copilot sources use an opaque reference with `adapter` and `id` tied to the selected connection and account.
+Use the `source` from `list_source_tools` in queries and actions. Connections made through the local page use their saved source reference. HTTP MCPs set up in `sources.local.json` use the configured name, such as `"openai-docs"`. Copilot sources use an opaque reference with `adapter` and `id` tied to the selected connection and account.
+
+### Connect a remote MCP directly
+
+Give the Agent the service’s Streamable HTTP MCP URL and open the local page returned by `request_source_connection`. When using direct access as a Cursor fallback, enter or correct the endpoint on the existing source page before authorizing it.
+
+Choose **使用服务方 OAuth 授权** and select the account and workspace on the service’s authorization page. If the service uses a Bearer token or API key, submit it in the local form. Confirm any query or write permissions on that page, then return to the same chat so the Agent can continue with the same source reference. When a saved workbench asks you to reconnect, use its link to reopen that source.
 
 ### GitHub Copilot CLI
 
@@ -223,7 +235,7 @@ Reuse the same data directory, source configuration, and port after a restart. T
 
 | Variable | Purpose |
 | --- | --- |
-| `WORKBENCH_DATA_DIR` | Stores workbench definitions. Defaults to `.workbench/`. |
+| `WORKBENCH_DATA_DIR` | Stores workbench definitions and saved connections. Defaults to `.workbench/`. |
 | `WORKBENCH_PORT` | Sets the local HTTP and MCP port. Defaults to `4321`. |
 | `WORKBENCH_SOURCES` | Selects the source configuration file. Defaults to `sources.local.json`. |
 

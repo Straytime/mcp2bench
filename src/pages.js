@@ -1,5 +1,5 @@
 import { readPointer, webUrl } from './workbenches.js';
-import { canAllowWrite, sourceConnectionPath } from './source-connections.js';
+import { canAllowRead, canAllowWrite, canEditEndpoint, sourceConnectionPath } from './source-connections.js';
 
 const escapedCharacters = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
 
@@ -91,13 +91,21 @@ export function messagePage(title, message, reconnectUrl) {
   return page(title, `<p>${escapeHtml(message)}</p>${reconnectLink(reconnectUrl)}`, true);
 }
 
+const connectionMethods = { cursor: 'Cursor 账号', oauth: 'OAuth', bearer: 'Bearer 令牌', 'api-key': 'API Key' };
+
 export function sourceConnectionPage(source, { tools, error, permissionsSaved, authorizationUrl, oauthNotice, cursorLoginUrl, cursorLoginError } = {}) {
   const status = tools ? '<p>已连接。返回原来的搭台对话，告诉 Agent 已完成连接。</p>' : '';
   const feedback = error || cursorLoginError ? `<p role="alert">${escapeHtml(cursorLoginError ?? error)}</p>` : '';
   const action = escapeHtml(sourceConnectionPath(source.source));
   const connector = source.cursorConnector ? `<p>Cursor 连接器 <strong>${escapeHtml(source.cursorConnector)}</strong></p>` : '';
-  const account = source.credential?.type === 'cursor' ? source.credential.account : null;
+  const { credential } = source;
+  const account = credential?.type === 'cursor' ? credential.account : null;
+  const method = credential ? `<p>当前连接方式 <strong>${connectionMethods[credential.type]}</strong></p>` : '';
   const identity = account ? `<p>Cursor 账号 <strong>${escapeHtml(String(account.email ?? account.id))}</strong></p>` : '';
+  const endpoint = canEditEndpoint(source) ? `<form method="post" action="${action}">
+    <p><label>直连 MCP 地址 <input name="url" type="url" value="${escapeHtml(source.url ?? '')}" required></label></p>
+    <button name="operation" value="endpoint">确认直连地址</button>
+  </form>` : source.url ? `<p>MCP 地址 <code>${escapeHtml(source.url)}</code></p>` : '';
   const signIn = !source.cursorConnector ? '' : cursorLoginUrl ? `
     <p><a href="${escapeHtml(cursorLoginUrl)}" target="_blank" rel="noreferrer">打开 Cursor 官方页面确认账号</a></p>
     <p>完成账号确认后，<a href="${action}">回到这里检查连接</a>。</p>
@@ -116,25 +124,22 @@ export function sourceConnectionPage(source, { tools, error, permissionsSaved, a
     </form>` : source.url ? `
     <form method="post" action="${action}">
       <input type="hidden" name="operation" value="oauth">
-      ${source.credential ? '<p>可以在服务方页面重新选择账号和工作区。授权成功后，请重新确认写入权限。</p>' : ''}
-      <button type="submit">${source.credential ? '重新进行 OAuth 授权' : '使用服务方 OAuth 授权'}</button>
+      ${credential ? '<p>可以在服务方页面选择账号和工作区。授权成功后，请重新确认工具权限。</p>' : ''}
+      <button type="submit">${credential?.type === 'oauth' ? '重新进行 OAuth 授权' : '使用服务方 OAuth 授权'}</button>
     </form>` : '';
-  const writeTools = tools?.filter(canAllowWrite).map(tool => {
-    const name = escapeHtml(tool.name);
-    return `<li><label><input type="checkbox" name="write" value="${name}"${tool.writable ? ' checked' : ''}> ${name}</label></li>`;
-  }).join('');
-  const permissions = writeTools ? `
+  const readTools = permissionChoices(tools, canAllowRead, 'read', 'readable');
+  const writeTools = permissionChoices(tools, canAllowWrite, 'write', 'writable');
+  const permissions = readTools || writeTools ? `
     <form method="post" action="${action}">
       <input type="hidden" name="operation" value="permissions">
-      <fieldset><legend>允许工作台使用的写入工具</legend>
-        <ul>${writeTools}</ul>
-        <button type="submit">保存权限</button>
-        ${permissionsSaved ? '<p role="status">已保存写入权限。</p>' : ''}
-      </fieldset>
+      ${readTools ? `<fieldset><legend>允许工作台查询的未标注工具</legend>
+        <p>请仅勾选你已确认不会修改数据的工具。</p><ul>${readTools}</ul></fieldset>` : ''}
+      ${writeTools ? `<fieldset><legend>允许工作台使用的写入工具</legend><ul>${writeTools}</ul></fieldset>` : ''}
+      <button type="submit">保存权限</button>
+      ${permissionsSaved ? '<p role="status">已保存工具权限。</p>' : ''}
     </form>` : '';
   return page(`连接 ${source.label}`, `
-    ${connector}${identity}
-    ${source.url ? `<p>MCP 地址 <code>${escapeHtml(source.url)}</code></p>` : ''}
+    ${connector}${method}${identity}${endpoint}
     ${status}${feedback}
     ${signIn}
     ${oauthNotice ? `<p role="status">${escapeHtml(oauthNotice)}</p>` : ''}
@@ -143,13 +148,17 @@ export function sourceConnectionPage(source, { tools, error, permissionsSaved, a
       <p><label>凭据类型 <select name="type"><option value="bearer">Bearer 令牌</option><option value="api-key">API Key</option></select></label></p>
       <p><label>API Key 请求头 <input name="header" value="X-API-Key"></label></p>
       <p><label>凭据 <input name="credential" type="password" autocomplete="off" required></label></p>
-      ${source.credential ? '<p>更换凭据后，请重新确认写入权限。</p>' : ''}
-      <button type="submit">${source.credential ? '验证并替换凭据' : '连接并发现工具'}</button>
-    </form>` : `<form method="post" action="${action}">
-      <p><label>直连 MCP 地址 <input name="url" type="url" required></label></p>
-      <button name="operation" value="endpoint">确认直连地址</button>
-    </form>`}
+      ${credential ? '<p>更换凭据后，请重新确认工具权限。</p>' : ''}
+      <button type="submit">${credential ? '验证并替换凭据' : '连接并发现工具'}</button>
+    </form>` : ''}
     ${oauth}`, true);
+}
+
+function permissionChoices(tools, canAllow, field, permission) {
+  return tools?.filter(canAllow).map(tool => {
+    const name = escapeHtml(tool.name);
+    return `<li><label><input type="checkbox" name="${field}" value="${name}"${tool[permission] ? ' checked' : ''}> ${name}</label></li>`;
+  }).join('');
 }
 
 function cell(value, column) {

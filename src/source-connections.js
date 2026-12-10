@@ -12,14 +12,25 @@ export const sourceEndpoint = z.url({ protocol: /^https?$/ }).refine(value => {
 
 export const sourceConnectionRequest = z.strictObject({
   source: z.string().regex(sourceId).optional(),
-  url: sourceEndpoint.optional(),
-  cursorConnector: z.string().trim().min(1).refine(name => name !== '*', 'Select one Cursor connector by name.').optional(),
+  url: sourceEndpoint.optional().describe('Remote Streamable HTTP endpoint. With cursorConnector, use it as the direct fallback.'),
+  cursorConnector: z.string().trim().min(1).refine(name => name !== '*', 'Select one Cursor connector by name.').optional()
+    .describe('Exact connector name in the Cursor account Dashboard.'),
   label: z.string().trim().min(1).optional(),
 }).refine(({ source, url, cursorConnector, label }) => source ? !url && !cursorConnector && !label : Boolean(url || cursorConnector),
   'Select a Cursor connector, provide a new URL or reopen an existing source.');
 
 export const sourceConnectionPath = source => `/sources/${source}/connect`;
+export const canEditEndpoint = source => source.cursorConnector && (!source.credential || source.credential.type === 'cursor');
+export const canAllowRead = tool => tool.annotations?.readOnlyHint === undefined && tool.annotations?.destructiveHint !== true;
 export const canAllowWrite = tool => tool.annotations?.readOnlyHint !== true;
+
+export class SourceConnectionError extends Error {
+  constructor(source, detail, reconnectUrl) {
+    super(`Source "${source.label}": ${detail} Open ${reconnectUrl}.`);
+    this.detail = detail;
+    this.reconnectUrl = reconnectUrl;
+  }
+}
 
 export function createSourceConnectionStore(dataDir) {
   const directory = join(dataDir, 'source-connections');
