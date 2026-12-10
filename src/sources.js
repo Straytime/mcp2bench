@@ -5,6 +5,7 @@ import { AjvJsonSchemaValidator } from '@modelcontextprotocol/sdk/validation/ajv
 import { CallToolResultSchema, ErrorCode, McpError } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
 import { copilotSourceReference, CopilotRejection, createCopilotSources, normalizeLegacyCopilotSource } from './copilot.js';
+import { canAllowWrite, createSourceConnectionStore } from './source-connections.js';
 
 export const sourceReference = z.union([z.string().min(1), copilotSourceReference])
   .describe('Use the exact source returned by list_source_tools.');
@@ -34,8 +35,9 @@ const writeResultSchema = CallToolResultSchema.transform(result =>
 
 const argsValidator = schema => new AjvJsonSchemaValidator().getValidator(schema);
 
-export async function createSources(sourcesFile, env, dataDir) {
+export async function createSources(sourcesFile, env, dataDir, connectionUrl) {
   const copilot = createCopilotSources(dataDir);
+  const connections = createSourceConnectionStore(dataDir);
   const copilotSettings = { write: env.WORKBENCH_COPILOT_WRITE?.split(',').map(name => name.trim()) };
   const file = sourcesFile ?? 'sources.local.json';
   let settings;
@@ -47,7 +49,6 @@ export async function createSources(sourcesFile, env, dataDir) {
   }
 
   async function withDirectSource(name, run) {
-    if (!Object.hasOwn(settings, name)) throw new Error(`Source "${name}" is not configured. Check the runner's source configuration file.`);
     const source = settings[name];
     const headers = Object.fromEntries(Object.entries(source.headers ?? {}).map(([key, value]) => [
       key,
@@ -56,29 +57,41 @@ export async function createSources(sourcesFile, env, dataDir) {
         return env[variable];
       }),
     ]));
-    const transport = new StreamableHTTPClientTransport(new URL(source.url), { requestInit: { headers } });
-    const client = new Client({ name: 'mcp2bench', version: '0.1.0' });
     try {
-      await client.connect(transport);
-      const tools = await discover(client);
-      return await run((...params) => client.callTool(...params), describeTools(tools, source));
+      return await withHttpSource(source, { requestInit: { headers } }, run);
     } catch (error) {
       const detail = [401, 403].includes(error.code)
         ? `HTTP ${error.code}. Check the configured Authorization header, token validity, and repository or service access.`
         : error.message;
       throw new Error(`Source "${name}": ${detail}`);
-    } finally {
-      try {
-        await transport.terminateSession();
-      } catch {
-        // Some external servers close the session themselves.
-      }
-      await client.close();
     }
   }
 
+  async function withManagedSource(source, run) {
+    const { credential } = source;
+    if (!credential) throw new Error(`Source "${source.label}" needs a connection. Open ${connectionUrl(source.source)}.`);
+    const headers = credential.type === 'bearer'
+      ? { Authorization: `Bearer ${credential.value}` }
+      : { [credential.header]: credential.value };
+    const options = {
+      requestInit: { headers },
+      fetch: (url, init) => fetch(url, { ...init, redirect: 'error' }),
+    };
+    return withHttpSource(source, options, run, error => {
+      const detail = [401, 403].includes(error.code)
+        ? `Authorization rejected (HTTP ${error.code}).`
+        : 'Could not discover tools. Check the MCP endpoint URL and try again.';
+      throw new Error(`Source "${source.label}": ${detail} Open ${connectionUrl(source.source)}.`);
+    });
+  }
+
   async function withSource(source, run) {
-    if (typeof source === 'string') return withDirectSource(source, run);
+    if (typeof source === 'string') {
+      if (Object.hasOwn(settings, source)) return withDirectSource(source, run);
+      const managed = await connections.get(source);
+      if (managed) return withManagedSource(managed, run);
+      throw new Error(`Source "${source}" is not configured. Check the runner's source configuration file.`);
+    }
     try {
       const tools = describeTools(await copilot.listTools(source), copilotSettings);
       return await run(async (params, schema = CallToolResultSchema) =>
@@ -98,10 +111,38 @@ export async function createSources(sourcesFile, env, dataDir) {
     });
   }
 
+  async function describeConnection(record) {
+    const reference = { source: record.source, label: record.label, connectionUrl: connectionUrl(record.source) };
+    if (!record.credential) return { ...reference, status: 'connection_required' };
+    try {
+      const tools = await withManagedSource(record, (_, tools) => tools);
+      return { ...reference, status: 'ready', tools };
+    } catch (error) {
+      return { ...reference, status: 'connection_required', error: error.message };
+    }
+  }
+
   return {
+    connection: connections.get,
+    reserveConnection: connections.reserve,
+    describeConnection,
+    async completeConnection(source, credential) {
+      const record = { ...source, credential, read: [], write: [] };
+      const tools = await withManagedSource(record, (_, tools) => tools);
+      await connections.save(record);
+      return tools;
+    },
+    async allowWrites(source, write) {
+      const tools = await withManagedSource(source, (_, tools) => tools);
+      const available = new Set(tools.filter(canAllowWrite).map(tool => tool.name));
+      if (!write.every(name => available.has(name))) throw new Error('只能勾选来源提供的写入工具。');
+      const record = { ...source, write };
+      await connections.save(record);
+      return describeTools(tools, record);
+    },
     async list() {
       const references = [...Object.keys(settings).map(source => ({ source })), ...await copilot.list()];
-      return Promise.all(references.map(async ({ source, label, error }) => {
+      const configured = await Promise.all(references.map(async ({ source, label, error }) => {
         const reference = label === undefined ? { source } : { source, label };
         if (error) return { ...reference, error };
         try {
@@ -111,6 +152,7 @@ export async function createSources(sourcesFile, env, dataDir) {
           return { ...reference, error: error.message };
         }
       }));
+      return [...configured, ...await Promise.all((await connections.list()).map(describeConnection))];
     },
     async read({ source, tool, args = {} }) {
       return withTool({ source, tool }, 'read', async callTool =>
@@ -136,6 +178,22 @@ export async function createSources(sourcesFile, env, dataDir) {
       });
     },
   };
+}
+
+async function withHttpSource(source, options, run, discoveryError) {
+  const transport = new StreamableHTTPClientTransport(new URL(source.url), options);
+  const client = new Client({ name: 'mcp2bench', version: '0.1.0' });
+  try {
+    const tools = await client.connect(transport).then(() => discover(client)).catch(discoveryError);
+    return await run((...params) => client.callTool(...params), describeTools(tools, source));
+  } finally {
+    try {
+      await transport.terminateSession();
+    } catch {
+      // Some external servers close the session themselves.
+    }
+    await client.close();
+  }
 }
 
 function describeTools(tools, source = {}) {

@@ -1,4 +1,5 @@
 import { readPointer, webUrl } from './workbenches.js';
+import { canAllowWrite, sourceConnectionPath } from './source-connections.js';
 
 const escapedCharacters = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
 
@@ -84,6 +85,36 @@ export function actionPage(workbench, action, result) {
 
 export function messagePage(title, message) {
   return page(title, `<p>${escapeHtml(message)}</p>`, true);
+}
+
+export function sourceConnectionPage(source, { tools, error, permissionsSaved } = {}) {
+  const status = tools ? '<p>已连接。返回原来的搭台对话，告诉 Agent 已完成连接。</p>' : '';
+  const feedback = error ? `<p role="alert">${escapeHtml(error)}</p>` : '';
+  const action = escapeHtml(sourceConnectionPath(source.source));
+  const writeTools = tools?.filter(canAllowWrite).map(tool => {
+    const name = escapeHtml(tool.name);
+    return `<li><label><input type="checkbox" name="write" value="${name}"${tool.writable ? ' checked' : ''}> ${name}</label></li>`;
+  }).join('');
+  const permissions = writeTools ? `
+    <form method="post" action="${action}">
+      <input type="hidden" name="operation" value="permissions">
+      <fieldset><legend>允许工作台使用的写入工具</legend>
+        <ul>${writeTools}</ul>
+        <button type="submit">保存权限</button>
+        ${permissionsSaved ? '<p role="status">已保存写入权限。</p>' : ''}
+      </fieldset>
+    </form>` : '';
+  return page(`连接 ${source.label}`, `
+    <p>MCP 地址 <code>${escapeHtml(source.url)}</code></p>
+    ${status}${feedback}
+    ${permissions}
+    <form method="post" action="${action}">
+      <p><label>凭据类型 <select name="type"><option value="bearer">Bearer 令牌</option><option value="api-key">API Key</option></select></label></p>
+      <p><label>API Key 请求头 <input name="header" value="X-API-Key"></label></p>
+      <p><label>凭据 <input name="credential" type="password" autocomplete="off" required></label></p>
+      ${source.credential ? '<p>更换凭据后，请重新确认写入权限。</p>' : ''}
+      <button type="submit">${source.credential ? '验证并替换凭据' : '连接并发现工具'}</button>
+    </form>`, true);
 }
 
 function cell(value, column) {

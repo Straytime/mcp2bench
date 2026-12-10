@@ -2,17 +2,19 @@ import { createServer } from 'node:http';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { z } from 'zod';
-import { actionPage, homePage, messagePage, tablePage } from './pages.js';
+import { actionPage, homePage, messagePage, sourceConnectionPage, tablePage } from './pages.js';
+import { sourceConnectionPath, sourceConnectionRequest } from './source-connections.js';
 import { createSources, sourceReference } from './sources.js';
 import { registerWorkbenchApp } from './workbench-app.js';
 import { createWorkbenchStore, identifier, previewWorkbench, readTable, runRowAction, workbenchSchema } from './workbenches.js';
 
 export async function createRunner({ dataDir = '.workbench', sourcesFile, env = process.env } = {}) {
-  const sources = await createSources(sourcesFile, env, dataDir);
+  const sources = await createSources(sourcesFile, env, dataDir, source =>
+    runnerUrl(server.address().port) + sourceConnectionPath(source));
   const store = createWorkbenchStore(dataDir);
   const crops = new Map();
 
-  return createServer(async (request, response) => {
+  const server = createServer(async (request, response) => {
     const port = request.socket.localPort;
     const host = request.headers.host;
     const origin = request.headers.origin;
@@ -22,7 +24,7 @@ export async function createRunner({ dataDir = '.workbench', sourcesFile, env = 
       return;
     }
 
-    const baseUrl = 'http://127.0.0.1' + (port === 80 ? '' : ':' + port);
+    const baseUrl = runnerUrl(port);
     const { pathname, searchParams } = new URL(request.url, baseUrl);
     if (pathname === '/mcp') {
       if (request.method !== 'POST') {
@@ -39,6 +41,12 @@ export async function createRunner({ dataDir = '.workbench', sourcesFile, env = 
     }
 
     try {
+      const connectionMatch = pathname.match(/^\/sources\/([^/]+)\/connect$/);
+      if (connectionMatch) {
+        await handleSourceConnection(request, response, sources, connectionMatch[1]);
+        return;
+      }
+
       if (request.method === 'GET' && pathname === '/') {
         sendPage(response, 200, homePage(await store.list()));
         return;
@@ -84,17 +92,89 @@ export async function createRunner({ dataDir = '.workbench', sourcesFile, env = 
       sendPage(response, 502, messagePage('工作台暂时无法加载', error.message));
     }
   });
+  return server;
+}
+
+function runnerUrl(port) {
+  return 'http://127.0.0.1' + (port === 80 ? '' : ':' + port);
+}
+
+async function handleSourceConnection(request, response, sources, reference) {
+  const source = await sources.connection(reference);
+  if (!source) {
+    sendPage(response, 404, messagePage('找不到来源', '请在原来的搭台对话中重新请求连接。'));
+    return;
+  }
+  if (request.method === 'GET') {
+    const current = await sources.describeConnection(source);
+    sendPage(response, 200, sourceConnectionPage(source, current));
+    return;
+  }
+  if (request.method !== 'POST') {
+    response.writeHead(405, { allow: 'GET, POST' }).end();
+    return;
+  }
+  if (request.headers.origin !== 'http://' + request.headers.host) {
+    response.writeHead(403).end('Open the local connection page to submit credentials.');
+    return;
+  }
+  const fields = await readConnectionForm(request);
+  try {
+    if (fields?.get('operation') === 'permissions') {
+      const tools = await sources.allowWrites(source, fields.getAll('write'));
+      sendPage(response, 200, sourceConnectionPage(source, { tools, permissionsSaved: true }));
+      return;
+    }
+    const credential = fields && manualCredential(fields);
+    if (!credential) {
+      sendPage(response, 400, sourceConnectionPage(source, { error: '请检查凭据类型、请求头和凭据，再试一次。' }));
+      return;
+    }
+    const tools = await sources.completeConnection(source, credential);
+    sendPage(response, 200, sourceConnectionPage({ ...source, credential }, { tools }));
+  } catch (error) {
+    const retry = source.credential ? '此次尝试未更改原连接。' : '请检查凭据或 MCP 地址后重试。';
+    sendPage(response, 502, sourceConnectionPage(source, { error: `${error.message} ${retry}` }));
+  }
+}
+
+async function readConnectionForm(request) {
+  let body = '';
+  request.setEncoding('utf8');
+  for await (const chunk of request.iterator({ destroyOnReturn: false })) {
+    body += chunk;
+    if (body.length > 16_384) return null;
+  }
+  return new URLSearchParams(body);
+}
+
+function manualCredential(fields) {
+  const type = fields.get('type');
+  const value = fields.get('credential')?.trim();
+  const header = fields.get('header')?.trim() || 'X-API-Key';
+  if (!value || !['bearer', 'api-key'].includes(type)) return null;
+  try {
+    new Headers([[type === 'bearer' ? 'Authorization' : header, value]]);
+  } catch {
+    return null;
+  }
+  return type === 'bearer' ? { type, value } : { type, header, value };
 }
 
 function createWorkbenchMcp({ sources, store, baseUrl, crops }) {
   const mcp = new McpServer({ name: 'mcp2bench', version: '0.1.0' }, {
-    instructions: 'To build a workbench, list external tools, preview a source read, map the returned records into columns, preview the draft, then save and share its web address. Use writable tools only as row actions on saved workbenches.',
+    instructions: 'To build a workbench, list external tools, preview a source read, map the returned records into columns, preview the draft, then save and share its web address. For a new remote MCP or a source that needs reconnecting, request a source connection and share its local connection URL. Ask the user to return to the same task after connecting and reuse the same source reference. Use writable tools only as row actions on saved workbenches.',
   });
   const summary = ({ id, title }) => ({ id, title, url: `${baseUrl}/workbenches/${id}` });
 
   registerTool(mcp, 'list_source_tools', 'List configured external MCP sources and their advertised tools or connection errors.', {}, async () => ({
     sources: await sources.list(),
   }));
+  registerTool(mcp, 'request_source_connection', 'Reserve a remote Streamable HTTP MCP URL or reopen a source by reference. Share the returned local connection URL with the user. Credentials belong on that page.', sourceConnectionRequest, async inputs => {
+    const source = inputs.source ? await sources.connection(inputs.source) : await sources.reserveConnection(inputs);
+    if (!source) throw new Error(`Source "${inputs.source}" was not reserved by the runner.`);
+    return sources.describeConnection(source);
+  }, { readOnlyHint: false });
   registerTool(mcp, 'preview_source_tool', 'Call an advertised read-only external tool and inspect the result for field mapping.', {
     source: sourceReference,
     tool: z.string(),

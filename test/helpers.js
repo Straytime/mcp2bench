@@ -49,14 +49,16 @@ export async function startRunner(t, { dataDir, sources, env = {}, port } = {}) 
   return { client, url, server, dataDir };
 }
 
-export async function startSource(t, registerTools, { token } = {}) {
+export async function startSource(t, registerTools, { token, apiKey } = {}) {
   const server = createServer(async (request, response) => {
     if (request.method !== 'POST') {
       response.writeHead(405).end();
       return;
     }
-    if (token && request.headers.authorization !== `Bearer ${token}`) {
-      response.writeHead(401).end();
+    if (token && request.headers.authorization !== `Bearer ${token}` ||
+        apiKey && request.headers[apiKey.header] !== apiKey.value) {
+      const rejected = token ? request.headers.authorization : request.headers[apiKey.header];
+      response.writeHead(401).end('Invalid credential ' + rejected);
       return;
     }
     const mcp = new McpServer({ name: 'test-source', version: '1.0.0' });
