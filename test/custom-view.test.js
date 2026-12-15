@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { JSDOM, VirtualConsole } from 'jsdom';
+import { openCustomPage } from './custom-page.js';
 import { z } from 'zod';
 import { call, startRunner, startSource, stop } from './helpers.js';
 
@@ -108,32 +108,7 @@ async function openPage(t, client, workbench, search = '') {
   const saved = await call(client, 'save_workbench', { workbench });
   assert.equal(saved.isError, undefined, saved.content[0].text);
   const url = saved.structuredContent.url + search;
-  const page = await fetch(url);
-  assert.equal(page.status, 200);
-  const { window } = new JSDOM(await page.text(), {
-    url, runScripts: 'dangerously', virtualConsole: new VirtualConsole(),
-    beforeParse(window) {
-      window.MessageChannel = MessageChannel;
-      window.HTMLDialogElement.prototype.showModal = function () { this.open = true; };
-      window.HTMLDialogElement.prototype.close = function () { this.open = false; };
-    },
-  });
-  t.after(() => window.close());
-  const { document } = window;
-  const frame = document.querySelector('iframe');
-  assert.ok(frame, 'an isolated custom view');
-  assert.equal(frame.getAttribute('sandbox'), 'allow-scripts');
-  // JSDOM does not load srcdoc or transfer MessagePorts. Run both documents
-  // with the browser's message boundary supplied by a real MessageChannel.
-  const child = frame.contentWindow;
-  child.postMessage = (data, origin, ports) => {
-    for (const port of ports) t.after(() => port.close());
-    child.dispatchEvent(new child.MessageEvent('message', { source: window, data, ports }));
-  };
-  child.document.open();
-  child.document.write(frame.srcdoc);
-  child.document.close();
-  return { document, custom: child.document };
+  return openCustomPage(t, url);
 }
 
 async function until(check) {

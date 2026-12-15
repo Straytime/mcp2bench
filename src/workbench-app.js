@@ -3,12 +3,13 @@ import { readFile } from 'node:fs/promises';
 import { registerAppResource, registerAppTool, RESOURCE_MIME_TYPE } from '@modelcontextprotocol/ext-apps/server';
 import { z } from 'zod';
 import { browserScript } from './browser.js';
+import { css } from './design.js';
 import { identifier, readPointer, readTable, webUrl } from './workbenches.js';
 
 const uri = 'ui://mcp2bench/workbench.html';
 let view;
 
-export function registerWorkbenchApp(mcp, { sources, store, summary, crops }) {
+export function registerWorkbenchApp(mcp, { sources, store, summary, crops, drafts }) {
   registerAppResource(mcp, 'Saved workbench', uri, { mimeType: RESOURCE_MIME_TYPE }, async () => ({
     contents: [{ uri, mimeType: RESOURCE_MIME_TYPE, text: await (view ??= buildView()) }],
   }));
@@ -21,7 +22,7 @@ export function registerWorkbenchApp(mcp, { sources, store, summary, crops }) {
     const workbench = await store.get(id);
     if (!workbench) return { isError: true, content: [{ type: 'text', text: `No saved workbench with id "${id}".` }] };
 
-    const { columns, filters = [], rows } = await readTable(workbench, sources);
+    const { columns, filters = [], rows, custom, actions } = await readTable(workbench, sources);
     const details = summary(workbench);
     return {
       content: [{ type: 'text', text: `Opened ${workbench.title}. Standalone URL: ${details.url}` }],
@@ -29,9 +30,11 @@ export function registerWorkbenchApp(mcp, { sources, store, summary, crops }) {
         ...details,
         canAsk: workbench.rowKey !== undefined,
         columns,
+        custom,
+        actions,
         filters,
         rows: rows.map(({ key, record, source, cells }) => ({
-          key, source, cells,
+          key, source, cells, ...(custom && { record }),
           links: cells.map(webUrl),
           filterValues: filters.map(({ path }) => {
             const value = readPointer(record, path);
@@ -41,16 +44,16 @@ export function registerWorkbenchApp(mcp, { sources, store, summary, crops }) {
       },
     };
   });
+  registerAppTool(mcp, 'stage_workbench_draft', {
+    description: 'Pass a draft to the standalone workbench for the user to review. Does not execute an action.',
+    inputSchema: { workbench: identifier, id: identifier, key: z.string(), inputs: z.record(z.string(), z.string()) },
+    _meta: { ui: { visibility: ['app'] } },
+  }, async draft => stage(drafts, draft));
   registerAppTool(mcp, 'stage_workbench_crop', {
     description: 'Temporarily hold the PNG crop the user confirmed in the workbench App.',
     inputSchema: { png: z.base64().startsWith('iVBORw0KGgo').max(3_000_000) },
     _meta: { ui: { visibility: ['app'] } },
-  }, async ({ png }) => {
-    const reference = randomUUID();
-    crops.set(reference, png);
-    setTimeout(() => crops.delete(reference), 10 * 60_000).unref();
-    return { content: [{ type: 'text', text: reference }] };
-  });
+  }, async ({ png }) => stage(crops, png));
   mcp.registerTool('read_workbench_crop', {
     description: 'Read the exact PNG crop the user selected in a workbench. Use the temporary reference from their message.',
     inputSchema: { reference: z.uuid() },
@@ -62,10 +65,17 @@ export function registerWorkbenchApp(mcp, { sources, store, summary, crops }) {
   });
 }
 
+function stage(items, value) {
+  const reference = randomUUID();
+  items.set(reference, value);
+  setTimeout(() => items.delete(reference), 10 * 60_000).unref();
+  return { content: [{ type: 'text', text: reference }] };
+}
+
 async function buildView() {
   const [html, script] = await Promise.all([
     readFile(new URL('./workbench-view.html', import.meta.url), 'utf8'),
     browserScript('./workbench-view.js'),
   ]);
-  return html.replace('<!-- app script -->', () => script);
+  return html.replace('/* bench style */', () => css).replace('<!-- app script -->', () => script);
 }

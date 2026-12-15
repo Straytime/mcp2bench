@@ -226,12 +226,14 @@ The GitHub release triage example above uses action-level `resultUrlPath: "/url"
 
 In a local Cursor Agent conversation, ask MCP2bench to open a saved workbench with `open_workbench`. For the GitHub example, use `release-triage` as the workbench ID. Type a message and use the send-to-agent button to send it to the conversation that opened the workbench.
 
-- Use element selection to choose a cell, row, column header, link, or filter. Check the selected label and add an optional note before sending.
-- Use region selection to drag over the visible workbench and preview the cropped image. Add an optional note and send the preview, or drag again to change the selection. Cursor's agent reads the image with `read_workbench_crop`. The local runner keeps the confirmed PNG in memory for ten minutes, or until it restarts.
+- Use element selection to choose a cell, row, column header, link, filter, or the entire custom view. Check the selected label and add an optional note before sending.
+- Drag over the table to preview a crop. Crops cannot include the isolated custom view. Use element selection to share that view with its current filters. Add an optional note and send the preview, or drag again to change the selection. Cursor's agent reads the image with `read_workbench_crop`. The local runner keeps the confirmed PNG in memory for ten minutes, or until it restarts.
 
 Use the control for exiting annotation mode or press Esc to return to normal browsing. If sending fails, the workbench keeps your note and selection for retry. If the workbench cannot reach the conversation, ask the agent to reopen it by name or standalone URL.
 
-On a workbench with a stable `rowKey`, you can also select a row and send a question, such as “What step failed?” The agent can use the configured GitHub MCP read tools to look up the selected build.
+With a stable `rowKey`, select a record in either view and ask a question such as “What step failed?” Both views share filters and selection. If the host blocks the custom view, use the standalone link or copy the address from `open_workbench` into a browser.
+
+When the custom view requests an action, click the review button to take the selected record and draft to the standalone page. The local runner keeps the draft in memory until you open the link, ten minutes pass, or the runner restarts. Only confirming on that page submits the action.
 
 ### Open the standalone page
 

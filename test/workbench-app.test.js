@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { z } from 'zod';
 import { JSDOM, VirtualConsole } from 'jsdom';
 import { call, startRunner, startSource } from './helpers.js';
+import { loadCustomFrame, openCustomPage } from './custom-page.js';
 
 test('the MCP App opens an existing workbench with current rows and their stable identities', { timeout: 5000 }, async t => {
   let records = [
@@ -48,6 +50,87 @@ test('the MCP App opens an existing workbench with current rows and their stable
     ['build-c', 'https://example.test/runs/3', null],
   ]);
   assert.equal((await fetch(table.url)).status, 200);
+
+  await t.test('a mixed app shares filters and stable selections with the chart and the conversation', async t => {
+    const { example, css } = (await call(client, 'get_workbench_design', {})).structuredContent;
+    const id = 'build-chart';
+    const saved = await call(client, 'save_workbench', { workbench: {
+      ...workbench, id, custom: example.custom, query: { ...workbench.query, rowFields: { seconds: 60 } },
+    } });
+    assert.equal(saved.isError, undefined, saved.content[0].text);
+    const result = await call(client, 'open_workbench', { id });
+    const host = await openView(t, resource.contents[0].text, result);
+    const { document } = host;
+    const chart = host.custom;
+    const status = document.querySelector('#status');
+    await waitFor(() => chart.querySelectorAll('button').length === 3, status);
+    assert.ok(chart.head.textContent.includes(css));
+    assert.ok(document.head.textContent.includes(css));
+    document.querySelector('[aria-label="选择 build-a"]').click();
+    await waitFor(() => chart.querySelector('[aria-pressed=true]')?.textContent === 'main · 60 秒', status);
+    chart.querySelector('button').click();
+    await waitFor(() => document.querySelector('[aria-label="选择 build-b"]').checked, status);
+    assert.equal(document.querySelector('#selection').value, 'build-b');
+    host.type(document.querySelector('#question'), '这次发布怎么样？');
+    document.querySelector('button[type=submit]').click();
+    await waitFor(() => host.messages.length, status);
+    assert.equal(host.messages[0].method, 'ui/message');
+    assert.match(host.messages[0].params.content[0].text, /^这次发布怎么样？.*"rowKey":"build-b"/s);
+    host.filter(document.querySelector('select'), 'main');
+    await waitFor(() => chart.querySelectorAll('button').length === 1, status);
+    assert.equal(chart.querySelector('button').textContent, 'main · 60 秒');
+    assert.equal(chart.querySelector('[aria-pressed=true]'), null);
+    assert.equal(document.querySelector('tbody input:checked'), null);
+    assert.equal(document.querySelector('#selection').value, '未选中记录');
+  });
+
+  async function openFullView(t) {
+    const { columns, ...definition } = workbench;
+    const id = 'release-full';
+    const custom = { html: '<output></output>', js: 'bench.subscribe(({ rows }) => document.querySelector("output").value = rows[0].key);' };
+    const saved = await call(client, 'save_workbench', { workbench: { ...definition, id, custom } });
+    assert.equal(saved.isError, undefined, saved.content[0].text);
+    const result = await call(client, 'open_workbench', { id });
+    return openView(t, resource.contents[0].text, result, { openLinks: {} });
+  }
+
+  await t.test('a full custom app keeps its filters and shows the URL if the host blocks opening the standalone page', async t => {
+    const host = await openFullView(t);
+    const { document } = host;
+    assert.equal(document.querySelector('#records').hidden, true);
+    host.filter(document.querySelector('select'), 'main');
+    const status = document.querySelector('#status');
+    await waitFor(() => host.custom.querySelector('output')?.value === 'build-a', status);
+    host.linkResult = { isError: true };
+    document.querySelector('#standalone').click();
+    await new Promise(setImmediate);
+    assert.equal(host.messages[0].method, 'ui/open-link');
+    assert.equal(host.messages[0].params.url, url + '/workbenches/release-full');
+    assert.ok(status.textContent.includes(host.messages[0].params.url));
+  });
+
+  await t.test('a crop overlapping the custom view is rejected and the user can point to that view instead', async t => {
+    const host = await openFullView(t);
+    const { document } = host;
+    const custom = document.querySelector('#custom');
+    const send = document.querySelector('button[type=submit]');
+    custom.getBoundingClientRect = () => new document.defaultView.DOMRect(25, 60, 200, 100);
+    host.filter(document.querySelector('select'), 'main');
+    document.querySelector('#annotate-region').click();
+    host.drag(document.querySelector('h1'), [12, 24], [60, 72]);
+    assert.match(document.querySelector('#status').textContent, /自定义视图.*点选元素/);
+    assert.equal(document.querySelector('#crop-preview').hidden, true);
+    assert.equal(send.disabled, true);
+    assert.deepEqual(host.toolCalls, []);
+    document.querySelector('#annotate-element').click();
+    custom.click();
+    assert.match(document.querySelector('#selection').value, /自定义视图/);
+    send.click();
+    await new Promise(setImmediate);
+    assert.deepEqual(elementReference(host.messages[0]), {
+      workbench: 'release-full', type: 'custom', name: '发布排查台', filters: { branch: 'main' },
+    });
+  });
 
   await t.test('a workbench without a stable row key can send the original text', async t => {
     const { rowKey, ...definition } = workbench;
@@ -520,6 +603,66 @@ test('the MCP App opens an existing workbench with current rows and their stable
   });
 });
 
+test('the App hands the selected action to the standalone page only after a click, without calling the writer', async t => {
+  const writes = [];
+  const source = await startSource(t, mcp => {
+    mcp.registerTool('list_builds', { annotations: { readOnlyHint: true } }, () => ({
+      content: [{ type: 'text', text: JSON.stringify([{ id: 'build-a' }, { id: 'build-b' }]) }],
+    }));
+    mcp.registerTool('review_build', { inputSchema: { id: z.string(), comment: z.string() } }, args => {
+      writes.push(args);
+      return { content: [] };
+    });
+  });
+  const { client } = await startRunner(t, { sources: { ci: { url: source, write: ['review_build'] } } });
+  const workbench = {
+    id: 'build-review', title: '构建审核', rowKey: '/id', query: { source: 'ci', tool: 'list_builds' },
+    columns: [{ label: '构建', path: '/id' }],
+    custom: {
+      html: '<textarea></textarea><button>审核</button>',
+      js: `document.querySelector('button').onclick = () => bench.requestAction('review', { comment: document.querySelector('textarea').value });`,
+    },
+    actions: [{ id: 'review', label: '审核构建', source: 'ci', tool: 'review_build', rowArgs: { id: '/id' }, inputArgs: ['comment'], resultUrlPath: '/url' }],
+  };
+  const saved = await call(client, 'save_workbench', { workbench });
+  assert.equal(saved.isError, undefined, saved.content[0].text);
+  const { tools } = await client.listTools();
+  const open = tools.find(tool => tool.name === 'open_workbench');
+  const resource = await client.readResource({ uri: open._meta.ui.resourceUri });
+  const result = await call(client, 'open_workbench', { id: workbench.id });
+  const host = await openView(t, resource.contents[0].text, result, { openLinks: {} });
+  host.callTool = ({ name, arguments: args }) => call(client, name, args);
+  const { document } = host;
+  const status = document.querySelector('#status');
+  const review = document.querySelector('#review-action');
+  await waitFor(() => host.custom.querySelector('button'), status);
+  document.querySelector('[aria-label="选择 build-b"]').click();
+  host.custom.querySelector('button').click();
+  await waitFor(() => !review.hidden, status);
+  assert.match(review.textContent, /审核构建.*build-b/);
+  assert.deepEqual(host.toolCalls, []);
+  assert.deepEqual(host.messages, []);
+  document.querySelector('[aria-label="选择 build-a"]').click();
+  assert.equal(review.hidden, true);
+  host.custom.querySelector('textarea').value = 'review-draft';
+  host.custom.querySelector('button').click();
+  await waitFor(() => !review.hidden, status);
+  review.click();
+  await waitFor(() => host.messages.length, status);
+  assert.deepEqual(tools.find(tool => tool.name === 'stage_workbench_draft')._meta.ui.visibility, ['app']);
+  assert.equal(host.messages[0].method, 'ui/open-link');
+  const target = host.messages[0].params.url;
+  assert.ok(target.startsWith(saved.structuredContent.url + '/drafts/'));
+  assert.doesNotMatch(target, /build-a|review-draft/);
+  assert.equal((await fetch(target.replace('build-review', 'other-bench'))).status, 410);
+  const standalone = await openCustomPage(t, target);
+  const dialog = standalone.document.querySelector('dialog[open]');
+  assert.ok(dialog, 'the standalone page still requires explicit confirmation');
+  assert.match(dialog.textContent, /审核构建.*build-a.*review-draft/s);
+  assert.equal((await fetch(target)).status, 410, 'draft references expire when opened');
+  assert.deepEqual(writes, []);
+});
+
 function elementReference(message) {
   const text = message.params.content[0].text;
   return JSON.parse(text.slice(text.indexOf('工作台选区（元素引用）：') + '工作台选区（元素引用）：'.length));
@@ -552,6 +695,7 @@ async function openView(t, html, toolResult, hostCapabilities = {}, { capturePre
         host.messages.push(message);
         let result = {};
         if (request.method === 'ui/message') result = host.messageResult;
+        if (request.method === 'ui/open-link') result = host.linkResult ?? {};
         if (request.method === 'ui/update-model-context') {
           result = (message.params.content.length ? host.contextResult : host.clearContextResult) ?? {};
           if (!result.isError) host.context = message.params.content;
@@ -608,6 +752,7 @@ async function openView(t, html, toolResult, hostCapabilities = {}, { capturePre
     beforeParse(window) {
       frame = window;
       Object.defineProperty(window, 'parent', { value: host });
+      window.MessageChannel = MessageChannel;
       window.ResizeObserver = class { observe() {} };
       if (capturePreview) simulateCanvas(window, host);
       const { setTimeout } = window;
@@ -618,6 +763,13 @@ async function openView(t, html, toolResult, hostCapabilities = {}, { capturePre
   t.after(() => dom.window.close());
   host.document = frame.document;
   await initialized;
+  if (toolResult.structuredContent.custom) {
+    const observer = new frame.MutationObserver(() => {
+      host.custom = loadCustomFrame(t, host.document);
+      observer.disconnect();
+    });
+    observer.observe(host.document.querySelector('#custom'), { childList: true });
+  }
   receive({ method: 'ui/notifications/tool-result', params: toolResult });
   await new Promise(setImmediate);
   return host;

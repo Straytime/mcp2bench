@@ -15,6 +15,7 @@ export async function createRunner({ dataDir = '.workbench', sourcesFile, env = 
     runnerUrl(server.address().port) + sourceConnectionPath(source), cursorSdk);
   const store = createWorkbenchStore(dataDir);
   const crops = new Map();
+  const drafts = new Map();
 
   const server = createServer(async (request, response) => {
     const port = request.socket.localPort;
@@ -34,7 +35,7 @@ export async function createRunner({ dataDir = '.workbench', sourcesFile, env = 
         return;
       }
 
-      const mcp = createWorkbenchMcp({ sources, store, baseUrl, crops });
+      const mcp = createWorkbenchMcp({ sources, store, baseUrl, crops, drafts });
       const transport = new StreamableHTTPServerTransport({ enableJsonResponse: true });
       response.on('close', () => void mcp.close());
       await mcp.connect(transport);
@@ -97,12 +98,19 @@ export async function createRunner({ dataDir = '.workbench', sourcesFile, env = 
         }
       }
 
-      const match = pathname.match(/^\/workbenches\/([^/]+)$/);
+      const match = pathname.match(/^\/workbenches\/([^/]+)(?:\/drafts\/([^/]+))?$/);
       if (request.method === 'GET' && match && identifier.safeParse(match[1]).success) {
-        const workbench = await store.get(match[1]);
+        const [, id, reference] = match;
+        const draft = drafts.get(reference);
+        if (reference && draft?.workbench !== id) {
+          sendPage(response, 410, messagePage('草稿已失效', '请回到原对话，从工作台重新打开操作。'));
+          return;
+        }
+        const workbench = await store.get(id);
         if (workbench) {
           const { rows } = await readTable(workbench, sources);
-          sendPage(response, 200, await tablePage({ ...workbench, rows }, searchParams));
+          sendPage(response, 200, await tablePage({ ...workbench, rows }, searchParams, draft));
+          if (draft) drafts.delete(reference);
           return;
         }
       }
@@ -228,7 +236,7 @@ function manualCredential(fields) {
   return type === 'bearer' ? { type, value } : { type, header, value };
 }
 
-function createWorkbenchMcp({ sources, store, baseUrl, crops }) {
+function createWorkbenchMcp({ sources, store, baseUrl, crops, drafts }) {
   const mcp = new McpServer({ name: 'mcp2bench', version: '0.1.0' }, {
     instructions: 'To build a workbench, list external tools, preview a source read and prefer built-in columns and filters. Use get_workbench_design before adding custom views. To edit, begin with get_workbench. Preview the draft, then save and share its web address. If a source needs a connection or tool permissions, share its local connection URL. Ask the user to return to the same task after connecting and reuse the same source reference. Ask the user to enable only verified read-only tools for queries when annotations are missing. Use writable tools only as row actions on saved workbenches.',
   });
@@ -266,7 +274,7 @@ function createWorkbenchMcp({ sources, store, baseUrl, crops }) {
   registerTool(mcp, 'list_workbenches', 'List saved workbenches and their web addresses.', {}, async () => ({
     workbenches: (await store.list()).map(summary),
   }));
-  registerWorkbenchApp(mcp, { sources, store, summary, crops });
+  registerWorkbenchApp(mcp, { sources, store, summary, crops, drafts });
   return mcp;
 }
 
