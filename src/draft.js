@@ -181,6 +181,11 @@ export function mountDraft(data, onChange) {
   return {
     prepareMessage,
     valid: () => !crop.active() && Boolean(selection || question.value.trim()),
+    clear() {
+      question.value = '';
+      setMode('');
+      select();
+    },
     setBusy(busy) {
       question.readOnly = busy;
       for (const button of [pick, region, exit, clear]) button.disabled = busy;

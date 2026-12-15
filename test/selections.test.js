@@ -156,7 +156,6 @@ function simulateCanvas(window, host) {
   };
 }
 
-
 test('a reverse drag clips to the workbench and shares the exact preview PNG through MCP', async t => {
   const { document, find, copySelection } = await openBuilds(t);
   const canvas = {};
@@ -192,6 +191,7 @@ test('a crop touching an isolated view asks for point selection instead of shari
 
 test('selection references work for ten minutes on the original runner only', async t => {
   const { find, copy, document, client, dataDir } = await openBuilds(t);
+  const fresh = await startRunner(t, { dataDir });
   find('#annotate-element').click();
   find('tbody td').click();
   const { promise, resolve } = Promise.withResolvers();
@@ -200,6 +200,8 @@ test('selection references work for ten minutes on the original runner only', as
   copy.click();
   const [, args] = (await promise).match(/read_workbench_selection\((\{.+\})\)/);
   const read = host => call(host, 'read_workbench_selection', JSON.parse(args));
+  const missing = await read(fresh.client);
+  assert.equal(missing.isError, true);
   t.mock.timers.tick(599_999);
   assert.equal((await read(client)).structuredContent.value, 'main');
   t.mock.timers.tick(1);
@@ -207,9 +209,6 @@ test('selection references work for ten minutes on the original runner only', as
   const expired = await read(client);
   assert.equal(expired.isError, true);
   assert.match(expired.content[0].text, /expired|no longer available/i);
-  const fresh = await startRunner(t, { dataDir });
-  const missing = await read(fresh.client);
-  assert.equal(missing.isError, true);
   assert.equal(missing.content[0].text, expired.content[0].text);
 });
 
