@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { JSDOM, VirtualConsole } from 'jsdom';
 
-export async function openCustomPage(t, url) {
+export async function openWorkbenchPage(t, url) {
   const page = await fetch(url);
   assert.equal(page.status, 200);
   const { window } = new JSDOM(await page.text(), {
@@ -14,13 +14,12 @@ export async function openCustomPage(t, url) {
   });
   t.after(() => window.close());
   const { document } = window;
-  return { document, custom: loadCustomFrame(t, document) };
+  const frame = document.querySelector('iframe');
+  return { document, custom: frame && loadCustomFrame(t, frame) };
 }
 
-export function loadCustomFrame(t, document) {
-  const window = document.defaultView;
-  const frame = document.querySelector('iframe');
-  assert.ok(frame, 'an isolated custom view');
+function loadCustomFrame(t, frame) {
+  const window = frame.ownerDocument.defaultView;
   assert.equal(frame.getAttribute('sandbox'), 'allow-scripts');
   // JSDOM does not load srcdoc or transfer MessagePorts. Run both documents
   // with the browser's message boundary supplied by a real MessageChannel.

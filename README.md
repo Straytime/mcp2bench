@@ -230,7 +230,7 @@ In the GitHub example, filter by repository or branch, select a failed run, and 
 
 Reuse the same data directory, source configuration, and port after a restart. The same address opens the saved workbench and reads current data from its sources.
 
-To discuss a record, give the agent the workbench ID and record key in your conversation. Sending messages or selections directly from the page is still [experimental](docs/browser-delivery-probe.md). Some hosts may also show an older embedded preview. See [why workbenches open in a browser](docs/adr/0001-web-workbench.md).
+To ask about a workbench, type a question at the bottom of the page and choose **复制问题** (Copy question). Paste the workbench ID and your question into the conversation you want to use. Include a record key in the question if needed. If the browser blocks clipboard access, copy the selected text manually.
 
 ## Local settings
 
@@ -242,7 +242,7 @@ To discuss a record, give the agent the workbench ID and record key in your conv
 
 ## Verification
 
-`npm test` checks preview, saving, filtering, shared selection, action validation and reopening after a restart through the public MCP and web interfaces.
+`npm test` checks preview, saving, filtering, shared selection, copying questions, action validation and reopening after a restart through the public MCP and web interfaces.
 
 In a local Cursor workspace, ask the Agent to build a table, then add a custom view using `get_workbench_design`. Open the standalone URL, select a row from each view and filter it out. Check that both selections clear. Repeat with a full custom view. For a text action, cancel first and verify no change. Confirm once on an authorized test record and check the exact text at the source.
 

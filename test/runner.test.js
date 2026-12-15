@@ -93,6 +93,35 @@ test('preview projects live data into a table and leaves the workbench list empt
   assert.deepEqual((await call(client, 'list_workbenches')).structuredContent, { workbenches: [] });
 });
 
+test('MCP opens a live workbench at its saved web address without an embedded UI or relay tools', async t => {
+  let branch = 'release';
+  const sourceUrl = await startSource(t, mcp => listBuilds(mcp, () => buildData(branch)));
+  const { client } = await startRunner(t, { sources: { ci: { url: sourceUrl } } });
+  const { tools } = await client.listTools();
+  const open = tools.find(tool => tool.name === 'open_workbench');
+  assert.equal(open.annotations.readOnlyHint, true);
+  assert.equal(open._meta?.ui, undefined);
+  assert.equal(client.getServerCapabilities().resources, undefined);
+  for (const name of ['stage_workbench_draft', 'stage_workbench_crop', 'read_workbench_crop']) {
+    assert.ok(!tools.some(tool => tool.name === name), name);
+  }
+
+  const { id } = buildWorkbench;
+  const missing = await call(client, 'open_workbench', { id });
+  assert.equal(missing.isError, true);
+  assert.match(missing.content[0].text, /No saved workbench.*failed-builds/);
+
+  const saved = (await call(client, 'save_workbench', { workbench: buildWorkbench })).structuredContent;
+  branch = 'hotfix';
+  const opened = await call(client, 'open_workbench', { id });
+  assert.ok(opened.content[0].text.includes(`](${saved.url})`));
+  assert.equal(opened.structuredContent.url, saved.url);
+  const [row] = opened.structuredContent.rows;
+  assert.equal(row.key, '42');
+  assert.equal(row.cells[1], 'hotfix');
+  assert.match(await (await fetch(saved.url)).text(), /hotfix/);
+});
+
 test('a saved table opens directly in a browser and fetches current build data', async t => {
   let branch = 'release';
   const sourceUrl = await startSource(t, mcp => listBuilds(mcp, () => buildData(branch)));

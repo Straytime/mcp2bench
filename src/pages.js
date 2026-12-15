@@ -18,7 +18,7 @@ export function homePage(workbenches) {
 
 let standalone;
 
-export async function workbenchPage({ id, title, columns = [], rows, actions: allActions = [], filters = [], custom }, searchParams, draft) {
+export async function workbenchPage({ id, title, columns = [], rows, actions: allActions = [], filters = [], custom }, searchParams) {
   const actions = allActions.filter(action => !action.inputArgs);
   const controls = filters.map(({ id, label, path }) => {
     const selected = searchParams.get(id) ?? '';
@@ -41,15 +41,13 @@ export async function workbenchPage({ id, title, columns = [], rows, actions: al
     : `<tr><td colspan="${columnCount}">暂无记录</td></tr>`;
   const form = controls.length || custom ? filterForm(controls, custom) : '';
   const table = columns.length ? `<div class="table-scroll"><table><thead><tr>${selectionHeading}${headings}${actionHeading}</tr></thead><tbody>${body}</tbody></table></div>` : '';
-  if (!custom) return page(title, form + table, true);
-  const data = {
-    id, custom, actions: allActions, draft,
+  const data = custom ? {
+    id, custom, actions: allActions,
     rows: rows.map(({ key, record }) => ({
       key, record, filterValues: filters.map(({ path }) => readPointer(record, path)),
     })),
-  };
-  const script = await (standalone ??= browserScript('./standalone.js'));
-  return page(title, `${form}<p id="action-error" role="alert" hidden></p>
+  } : { id };
+  const views = custom ? `<p id="action-error" role="alert" hidden></p>
     <div class="views">${table}<section id="custom"></section></div>
     <dialog aria-labelledby="review-title">
       <h2 id="review-title"></h2>
@@ -59,7 +57,20 @@ export async function workbenchPage({ id, title, columns = [], rows, actions: al
         <button type="button" autofocus>取消</button>
         <button type="submit" class="primary">确认提交</button>
       </form>
-    </dialog>
+    </dialog>` : table;
+  const script = await (standalone ??= browserScript('./standalone.js'));
+  return page(title, `${form}${views}
+    <form id="ask">
+      <div class="ask-heading">
+        <label for="question">向 Agent 提问</label>
+        <span id="ask-status" role="status">未关联对话，复制后请粘贴。</span>
+      </div>
+      <div class="ask-input">
+        <textarea id="question" rows="1" placeholder="写下关于这张工作台的问题…"></textarea>
+        <button type="submit" class="primary" disabled>复制问题</button>
+      </div>
+      <textarea id="manual-copy" aria-label="手动复制的完整问题" rows="3" readonly hidden></textarea>
+    </form>
     <script type="application/json" id="view-data">${JSON.stringify(data).replaceAll('<', '\\u003c')}</script>
     ${script}`, true);
 }
@@ -235,6 +246,16 @@ function page(title, body, showHome = false) {
   tr:last-child td { border-bottom: 0; }
   tbody a { overflow-wrap: anywhere; }
   .row-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+  #ask {
+    position: sticky; bottom: var(--space); z-index: 1;
+    display: grid; gap: var(--space); margin-top: 1rem; padding: .875rem 1rem;
+    background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius);
+    box-shadow: 0 .25rem 1rem #1a2d2910;
+  }
+  .ask-heading { display: flex; align-items: baseline; flex-wrap: wrap; gap: .25rem .75rem; }
+  .ask-heading label { font-weight: 600; }
+  .ask-input { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: var(--space); }
+  #ask textarea { width: 100%; resize: vertical; field-sizing: content; max-height: 8rem; }
   dialog { width: min(32rem, 80vw); border: 1px solid var(--line); border-radius: var(--radius); color: inherit; overflow-wrap: anywhere; }
   dialog::backdrop { background: #132e2959; }
   dialog dt { color: var(--muted); font-size: .875rem; }
