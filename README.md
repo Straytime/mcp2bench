@@ -45,6 +45,8 @@ Register the runner, then reload the MCP configuration or open a new chat.
 codex mcp add mcp2bench --url http://127.0.0.1:4321/mcp
 ```
 
+To send questions from a workbench, keep the original Codex conversation open. Start the runner with a compatible `codex` executable on its `PATH` under the same local account and Codex environment. Run `codex queue --help` there to check support for `--thread` and `--message`. No additional agent process is needed.
+
 The agent uses `list_source_tools` to find the runner's connected tools and `preview_source_tool` to inspect live results. It then calls `preview_workbench_draft` and `save_workbench`. Approve the save if the agent host prompts you. The saved address opens directly in a browser. Use `list_workbenches` to find it again.
 
 Use the `source` from `list_source_tools` in queries and actions. Connections made through the local page use their saved source reference. HTTP MCPs set up in `sources.local.json` use the configured name, such as `"openai-docs"`. Copilot sources use an opaque reference with `adapter` and `id` tied to the selected connection and account.
@@ -222,7 +224,9 @@ The GitHub release triage example above uses action-level `resultUrlPath: "/url"
 
 ## Use a saved workbench
 
-Ask the agent to call `open_workbench` with the saved ID, such as `release-triage`. Open the link in the host’s built-in browser or your local browser. Bookmark it to use the same workbench in another conversation.
+Ask the agent to call `open_workbench` with the saved ID, such as `release-triage`. Open the returned link in the host’s built-in browser or your local browser. Bookmark the address shown after the page loads. That address and the links from `list_workbenches` open the workbench without a recipient.
+
+When Codex supplies a conversation ID, `save_workbench` and `open_workbench` also return a temporary `collaborationUrl`. Use this link to send to that conversation. It lasts eight hours or until the runner restarts. Filters keep the current destination. To switch conversations or renew the link, ask Codex to open the workbench in the conversation you want.
 
 When a table and a custom view share a page, selecting a record in either view updates both. Filtering out the selected record clears the selection.
 
@@ -230,7 +234,9 @@ In the GitHub example, filter by repository or branch, select a failed run, and 
 
 Reuse the same data directory, source configuration, and port after a restart. The same address opens the saved workbench and reads current data from its sources.
 
-To ask about a workbench, type a question at the bottom of the page and choose **复制问题** (Copy question). Paste the workbench ID and your question into the conversation you want to use. Include a record key in the question if needed. If the browser blocks clipboard access, copy the selected text manually.
+Type a question at the bottom of the page. Check the last six characters of the Codex conversation ID before choosing **发送给 Codex** (Send to Codex). Only this button invokes `codex queue`. Acceptance means the command succeeded. Check the original conversation for receipt and a reply.
+
+If the destination is missing or outdated, choose **复制问题** (Copy question) and paste the workbench ID and original text into your chosen conversation. If the browser blocks clipboard access, copy the selected text manually. Failed or uncertain sends keep the draft. Check the original conversation before retrying. The runner never retries automatically.
 
 ## Local settings
 
@@ -242,7 +248,7 @@ To ask about a workbench, type a question at the bottom of the page and choose *
 
 ## Verification
 
-`npm test` checks preview, saving, filtering, shared selection, copying questions, action validation and reopening after a restart through the public MCP and web interfaces.
+`npm test` checks preview, saving, filtering, shared selection, copying questions, action validation and reopening after a restart through the public MCP and web interfaces. A temporary test executable records Codex command arguments. To verify receipt, open the same workbench from two Codex conversations. After each turn ends, send different questions from the two browser pages and check each reply in the original conversation.
 
 In a local Cursor workspace, ask the Agent to build a table, then add a custom view using `get_workbench_design`. Open the standalone URL, select a row from each view and filter it out. Check that both selections clear. Repeat with a full custom view. For a text action, cancel first and verify no change. Confirm once on an authorized test record and check the exact text at the source.
 

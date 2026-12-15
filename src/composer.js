@@ -4,11 +4,16 @@ export function mountComposer(data) {
   const copy = form.querySelector('#copy-question');
   const status = form.querySelector('#ask-status');
   const manual = form.querySelector('#manual-copy');
+  const expired = '本次协作链接已失效，请复制后粘贴到目标对话。';
   let hint = status.textContent;
   const url = new URL(location.href);
   const target = form.querySelector('#ask-target');
   let handoff = target && url.searchParams.get('_codex');
   if (url.searchParams.has('_codex')) {
+    if (!target) {
+      hint = expired;
+      status.textContent = hint;
+    }
     url.searchParams.delete('_codex');
     history.replaceState(null, '', url);
   }
@@ -51,8 +56,10 @@ export function mountComposer(data) {
         target.remove();
         copy.remove();
         submit.textContent = '复制问题';
-        hint = '本次协作链接已失效，请复制后粘贴到目标对话。';
+        hint = expired;
         status.textContent = hint;
+      } else if (response?.status === 503) {
+        status.textContent = '无法启动 Codex 命令，问题未发送。请复制后粘贴到原对话。';
       } else {
         status.textContent = '无法确认 Codex 是否受理。请先到原对话核对，再决定是否复制或重试。';
       }

@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { call, fixtureDirectory, startRunner, startSource } from './helpers.js';
+import { call, fixtureDirectory, startRunner, startSource, stop } from './helpers.js';
 import { openWorkbenchPage } from './workbench-page.js';
 
 const first = '019334db-e5ab-703c-a589-acde81231234';
@@ -16,7 +16,7 @@ const workbench = {
   filters: [{ id: 'branch', label: '分支', path: '/branch' }],
 };
 
-async function setup(t, exitCode = 0) {
+async function setup(t, { exitCode = 0, installed = true } = {}) {
   const url = await startSource(t, mcp => {
     mcp.registerTool('list_builds', { annotations: { readOnlyHint: true } }, () => ({
       content: [{ type: 'text', text: '[{"branch":"main"},{"branch":"release"}]' }],
@@ -25,18 +25,19 @@ async function setup(t, exitCode = 0) {
   const dataDir = await fixtureDirectory(t);
   const log = join(dataDir, 'queue.jsonl');
   await writeFile(log, '');
-  await writeFile(join(dataDir, 'codex'), `#!${process.execPath}
+  if (installed) await writeFile(join(dataDir, 'codex'), `#!${process.execPath}
 require('node:fs').appendFileSync(process.env.LOG, JSON.stringify(process.argv.slice(2)) + '\\n');
 process.exitCode = ${exitCode};
 `, { mode: 0o755 });
   const commands = async () => (await readFile(log, 'utf8')).split('\n').filter(Boolean).map(line => JSON.parse(line));
-  const runner = await startRunner(t, { sources: { ci: { url } }, dataDir, env: { PATH: dataDir, LOG: log } });
+  const config = { sources: { ci: { url } }, dataDir, env: { PATH: dataDir, LOG: log } };
+  const runner = await startRunner(t, config);
   const codex = new Client({ name: 'codex-mcp-client', version: '0.155.1' });
   await codex.connect(new StreamableHTTPClientTransport(new URL('/mcp', runner.url), {
     requestInit: { headers: { 'User-Agent': 'codex-mcp-client/0.155.1' } },
   }));
   t.after(() => codex.close());
-  return { ...runner, codex, commands };
+  return { ...runner, codex, commands, config };
 }
 
 test('only the calling Codex conversation gets a temporary link on save and open', async t => {
@@ -70,7 +71,7 @@ function compose(document, message) {
   question.value = message;
   question.dispatchEvent(new document.defaultView.Event('input'));
   assert.equal(submit.disabled, false);
-  return { question, submit, status: form.querySelector('[role=status]') };
+  return { question, submit, status: form.querySelector('#ask-status') };
 }
 
 test('saving and reopening the same workbench sends each question only to its own conversation', async t => {
@@ -110,14 +111,14 @@ test('GET filtering keeps this page connected while the filtered bookmark stays 
   filtered.search = new URLSearchParams(new document.defaultView.FormData(filter.form));
   const page = await openWorkbenchPage(t, filtered.href);
   assert.equal(page.document.location.search, '?branch=release');
-  assert.equal(page.document.querySelector('tbody').textContent.trim(), 'release');
+  assert.equal(page.document.querySelector('tbody td').textContent.trim(), 'release');
   assert.ok(page.document.querySelector('#ask').textContent.includes(first.slice(-6)));
   const bookmark = await openWorkbenchPage(t, page.document.location.href);
   assert.match(compose(bookmark.document, '仅发布分支').submit.textContent, /复制问题/);
 });
 
 test('when queue fails, the draft remains editable and can be copied without retrying', async t => {
-  const { codex, commands } = await setup(t, 1);
+  const { codex, commands } = await setup(t, { exitCode: 1 });
   const saved = await codex.callTool({ name: 'save_workbench', arguments: { workbench }, _meta: { threadId: first } });
   const { document } = await openWorkbenchPage(t, saved.structuredContent.collaborationUrl);
   const { question, submit, status } = compose(document, '再看看发布分支');
@@ -147,5 +148,47 @@ test('if a link expires while composing, the draft switches to copy and the orig
   assert.ok(!question.form.textContent.includes(first.slice(-6)));
   const reopened = await openWorkbenchPage(t, collaborationUrl);
   assert.match(compose(reopened.document, '已过期').submit.textContent, /复制问题/);
+  assert.deepEqual(await commands(), []);
+});
+
+test('a missing Codex executable is reported as unsent and copy still works', async t => {
+  const { codex } = await setup(t, { installed: false });
+  const saved = await codex.callTool({ name: 'save_workbench', arguments: { workbench }, _meta: { threadId: first } });
+  const { document } = await openWorkbenchPage(t, saved.structuredContent.collaborationUrl);
+  const { question, submit, status } = compose(document, '最近有变化吗？');
+  submit.click();
+  await t.waitFor(() => assert.match(status.textContent, /无法启动 Codex.*未发送.*复制/));
+  let clipboard;
+  document.defaultView.navigator.clipboard = { async writeText(text) { clipboard = text; } };
+  document.querySelector('#copy-question').click();
+  await t.waitFor(() => assert.match(status.textContent, /已复制.*粘贴/));
+  assert.equal(clipboard, '工作台：branches\n\n最近有变化吗？');
+  assert.equal(question.value, '最近有变化吗？');
+});
+
+test('after restart an old link explains why it only offers copy', async t => {
+  const { codex, server, config, commands } = await setup(t);
+  const saved = await codex.callTool({ name: 'save_workbench', arguments: { workbench }, _meta: { threadId: first } });
+  const port = server.address().port;
+  await stop(server);
+  await startRunner(t, { ...config, port });
+  const { document } = await openWorkbenchPage(t, saved.structuredContent.collaborationUrl);
+  assert.match(document.querySelector('#ask-status').textContent, /已失效.*复制/);
+  assert.equal(document.location.href, saved.structuredContent.url);
+  assert.match(compose(document, '重启了').submit.textContent, /复制问题/);
+  assert.deepEqual(await commands(), []);
+});
+
+test('the page cannot supply a recipient or reuse a handoff for another workbench', async t => {
+  const { codex, commands, url } = await setup(t);
+  const saved = await codex.callTool({ name: 'save_workbench', arguments: { workbench }, _meta: { threadId: first } });
+  const handoff = new URL(saved.structuredContent.collaborationUrl).searchParams.get('_codex');
+  const send = (id, fields) => fetch(`${url}/workbenches/${id}/send`, {
+    method: 'POST', headers: { Origin: url, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ message: '不要转发', ...fields }),
+  });
+  assert.equal((await send('other', { handoff })).status, 410);
+  assert.equal((await send(workbench.id, { handoff: first })).status, 410);
+  assert.equal((await send(workbench.id, { handoff, threadId: second })).status, 400);
   assert.deepEqual(await commands(), []);
 });

@@ -76,7 +76,8 @@ export async function createRunner({ dataDir = '.workbench', sourcesFile, env = 
           response.writeHead(403).end();
           return;
         }
-        const status = await codex.send(sendMatch[1], JSON.parse(await text(request))).catch(() => 502);
+        const status = await codex.send(sendMatch[1], JSON.parse(await text(request)))
+          .catch(error => error.code === 'ENOENT' || error.code === 'EACCES' ? 503 : 502);
         response.writeHead(status).end();
         return;
       }

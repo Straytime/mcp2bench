@@ -4,6 +4,7 @@ import { promisify } from 'node:util';
 import { z } from 'zod';
 
 const run = promisify(execFile);
+const submission = z.strictObject({ handoff: z.uuid(), message: z.string().regex(/\S/) });
 
 export function createCodex(env) {
   const handoffs = new Map();
@@ -27,10 +28,12 @@ export function createCodex(env) {
     if (target?.id === id && target.expires > Date.now()) return target.threadId;
   }
 
-  async function send(id, { handoff, message }) {
+  async function send(id, body) {
+    const parsed = submission.safeParse(body);
+    if (!parsed.success) return 400;
+    const { handoff, message } = parsed.data;
     const threadId = lookup(id, handoff);
     if (!threadId) return 410;
-    if (typeof message !== 'string' || !message.trim()) return 400;
     await run('codex', ['queue', '--thread', threadId, '--message', message], { env, timeout: 15_000 });
     return 204;
   }
