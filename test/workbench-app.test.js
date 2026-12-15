@@ -41,6 +41,11 @@ test('the MCP App opens an existing workbench with current rows and their stable
 
   const opened = await call(client, 'open_workbench', { id: workbench.id });
   assert.equal(opened.isError, undefined, opened.content[0].text);
+  await t.test('a text-only host gets a clickable fallback without a claim that the app appeared', () => {
+    assert.match(open.description, /always .*standalone URL.*clickable link/i);
+    assert.match(open.description, /do not claim .*displayed/i);
+    assert.ok(opened.content[0].text.includes(`](${saved.structuredContent.url})`));
+  });
   const table = opened.structuredContent;
   assert.equal(table.title, '发布排查台');
   assert.equal(table.url, url + '/workbenches/release-triage');

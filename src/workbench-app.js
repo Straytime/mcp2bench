@@ -14,7 +14,7 @@ export function registerWorkbenchApp(mcp, { sources, store, summary, crops, draf
     contents: [{ uri, mimeType: RESOURCE_MIME_TYPE, text: await (view ??= buildView()) }],
   }));
   registerAppTool(mcp, 'open_workbench', {
-    description: 'Open a saved workbench in the current conversation. The user can send text, point to an element or share a crop. Use read_workbench_crop with the supplied reference to see a crop. Use any element or row reference and the configured read-only MCP tools to investigate questions. Tell the user which details are unavailable if a source lacks access or detail.',
+    description: 'Load a saved workbench. Always include the standalone URL as a clickable link in your reply. Do not claim the host displayed the workbench in chat. Some hosts show only text. In hosts that support MCP Apps, users can send text, point to an element or share a crop. Use read_workbench_crop with the supplied reference to see a crop. Use any element or row reference and the configured read-only MCP tools to investigate questions. Tell the user which details are unavailable if a source lacks access or detail.',
     inputSchema: { id: identifier },
     annotations: { readOnlyHint: true },
     _meta: { ui: { resourceUri: uri } },
@@ -25,7 +25,7 @@ export function registerWorkbenchApp(mcp, { sources, store, summary, crops, draf
     const { columns, filters = [], rows, custom, actions } = await readTable(workbench, sources);
     const details = summary(workbench);
     return {
-      content: [{ type: 'text', text: `Opened ${workbench.title}. Standalone URL: ${details.url}` }],
+      content: [{ type: 'text', text: `Loaded ${workbench.title}. Include [Open in browser](${details.url}) in your reply. The host may show only text.` }],
       structuredContent: {
         ...details,
         canAsk: workbench.rowKey !== undefined,

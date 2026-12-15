@@ -93,7 +93,7 @@ The public docs connection requires no token. The tool is `search_openai_docs`, 
 Start with built-in columns, filters and row actions. For a chart, a form or a different layout, ask the agent to call `get_workbench_design`. It returns [DESIGN.md](DESIGN.md), the shared CSS, a read-only `example` and an `actionExample` with a note form.
 
 1. Use a stable `rowKey`. Keep `columns` alongside `custom` or omit them for a full custom view. Use `bench.subscribe` to render filtered rows and `bench.select(key)` to select one.
-2. Choose an authorized action from `list_source_tools`. Bind fixed arguments in `args` and record fields in `rowArgs`. For a text field, declare `inputArgs: ["note"]` and call `bench.requestAction("add-note", { note: textarea.value })` using the action ID and field name from the example. The standalone page asks the user to review the target and arguments before submitting.
+2. Choose an authorized action from `list_source_tools`. Bind fixed arguments in `args` and record fields in `rowArgs`. For a text field, declare `inputArgs: ["note"]` and call `bench.requestAction("add-note", { note: textarea.value })` using the action ID and field name from the example. The standalone page asks you to confirm the target and arguments before submission. This also applies to table row buttons when the workbench includes a custom view.
 3. For edits, start with `get_workbench`. Call `preview_workbench_draft` and then `save_workbench` with the original ID to keep the address. Open it in a browser to test the script.
 
 ## Build a GitHub release triage workbench
@@ -222,9 +222,11 @@ The GitHub release triage example above uses action-level `resultUrlPath: "/url"
 
 ## Use a saved workbench
 
-### Send text or an annotation in Cursor
+In a local Cursor Agent conversation, ask the agent to call `open_workbench` with the saved ID, such as `release-triage`. If the chat shows only text, open the standalone link in the reply or copy the URL from the tool result into your browser.
 
-In a local Cursor Agent conversation, ask MCP2bench to open a saved workbench with `open_workbench`. For the GitHub example, use `release-triage` as the workbench ID. Type a message and use the send-to-agent button to send it to the conversation that opened the workbench.
+### Send text or annotations in chat
+
+These controls are available when the host supports MCP Apps and displays the workbench in chat. Type a message and use the send-to-agent button to send it to the conversation that opened the workbench.
 
 - Use element selection to choose a cell, row, column header, link, filter, or the entire custom view. Check the selected label and add an optional note before sending.
 - Drag over the table to preview a crop. Crops cannot include the isolated custom view. Use element selection to share that view with its current filters. Add an optional note and send the preview, or drag again to change the selection. Cursor's agent reads the image with `read_workbench_crop`. The local runner keeps the confirmed PNG in memory for ten minutes, or until it restarts.
@@ -255,4 +257,4 @@ Reuse the same data directory, source configuration, and port after a restart. T
 
 In a local Cursor workspace, ask the Agent to build a table, then add a custom view using `get_workbench_design`. Open the standalone URL, select a row from each view and filter it out. Check that both selections clear. Repeat with a full custom view. For a text action, cancel first and verify no change. Confirm once on an authorized test record and check the exact text at the source.
 
-Run `node --test test/openai-docs.live.js` to check the public OpenAI Docs MCP over the network. For desktop acceptance, open a saved workbench in a local Cursor workspace. In the same conversation, send text, a cell with a note, and a crop crossing cells or cutting through part of one. Confirm the agent identifies the exact field and can describe content visible in the preview. Check live data at the standalone URL. For GitHub write-back acceptance, use an authorized test repository and check the resulting issue on GitHub. Restart the runner and use the same workbench address to repeat the check on another build.
+Run `node --test test/openai-docs.live.js` to check the public OpenAI Docs MCP over the network. For desktop acceptance, open a saved workbench in a local Cursor workspace and check live data at the standalone link in the reply. If the host displays the MCP App, send text, a cell with a note, and a crop crossing cells or cutting through part of one in the same conversation. Confirm the agent identifies the exact field and can describe content visible in the preview. For GitHub write-back acceptance, use an authorized test repository and check the resulting issue on GitHub. Restart the runner and use the same workbench address to repeat the check on another build.
