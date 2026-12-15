@@ -232,6 +232,13 @@ Reuse the same data directory, source configuration, and port after a restart. T
 
 To ask about a workbench, type a question at the bottom of the page and choose **复制问题** (Copy question). Paste the workbench ID and your question into the conversation you want to use. Include a record key in the question if needed. If the browser blocks clipboard access, copy the selected text manually.
 
+To share a selection with or without a note, use the controls next to the question field.
+
+- **点选元素** (Pick element) highlights a cell, row, column heading, link, filter or entire custom view. To include a record from a custom view, select it before entering this mode. The selection keeps the record and filters from that moment.
+- **框选区域** (Crop area) previews only the pixels inside the rectangle. Use point selection for isolated custom views.
+
+Pick again to replace the selection, use **清除选区** to remove it or press **Esc** to resume browsing with the draft intact. Review the preview before sending or copying. Both include a temporary reference. An agent connected to the same runner can use `read_workbench_selection` to retrieve the selected context or original PNG. References expire after ten minutes or on runner restart.
+
 ## Local settings
 
 | Variable | Purpose |

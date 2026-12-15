@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';
 import { text } from 'node:stream/consumers';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
@@ -13,6 +14,7 @@ export async function createRunner({ dataDir = '.workbench', sourcesFile, env = 
   const sources = await createSources(sourcesFile, env, dataDir, source =>
     runnerUrl(server.address().port) + sourceConnectionPath(source), cursorSdk);
   const store = createWorkbenchStore(dataDir);
+  const selections = new Map();
 
   const server = createServer(async (request, response) => {
     const port = request.socket.localPort;
@@ -32,7 +34,7 @@ export async function createRunner({ dataDir = '.workbench', sourcesFile, env = 
         return;
       }
 
-      const mcp = createWorkbenchMcp({ sources, store, baseUrl });
+      const mcp = createWorkbenchMcp({ sources, store, baseUrl, selections });
       const transport = new StreamableHTTPServerTransport({ enableJsonResponse: true });
       response.on('close', () => void mcp.close());
       await mcp.connect(transport);
@@ -65,6 +67,19 @@ export async function createRunner({ dataDir = '.workbench', sourcesFile, env = 
 
       if (request.method === 'GET' && pathname === '/') {
         sendPage(response, 200, homePage(await store.list()));
+        return;
+      }
+
+      if (request.method === 'POST' && pathname === '/selections') {
+        if (origin !== 'http://' + host) {
+          response.writeHead(403).end();
+          return;
+        }
+        const selection = JSON.parse(await text(request));
+        const reference = randomUUID();
+        selections.set(reference, selection);
+        setTimeout(() => selections.delete(reference), 10 * 60_000).unref();
+        response.writeHead(200, { 'content-type': 'text/plain' }).end(reference);
         return;
       }
 
@@ -226,7 +241,7 @@ function manualCredential(fields) {
   return type === 'bearer' ? { type, value } : { type, header, value };
 }
 
-function createWorkbenchMcp({ sources, store, baseUrl }) {
+function createWorkbenchMcp({ sources, store, baseUrl, selections }) {
   const mcp = new McpServer({ name: 'mcp2bench', version: '0.1.0' }, {
     instructions: 'To build a workbench, list external tools, preview a source read and prefer built-in columns and filters. Use get_workbench_design before adding custom views. To edit, begin with get_workbench. Preview the draft, then save and share its web address. If a source needs a connection or tool permissions, share its local connection URL. Ask the user to return to the same task after connecting and reuse the same source reference. Ask the user to enable only verified read-only tools for queries when annotations are missing. Use writable tools only as row actions on saved workbenches.',
   });
@@ -265,6 +280,18 @@ function createWorkbenchMcp({ sources, store, baseUrl }) {
     await store.save(workbench);
     return summary(workbench);
   }, { readOnlyHint: false, format: webLink });
+  mcp.registerTool('read_workbench_selection', {
+    description: 'Read the selected element or original PNG crop using the temporary reference from the user.',
+    inputSchema: { reference: z.uuid() },
+    annotations: { readOnlyHint: true },
+  }, async ({ reference }) => {
+    const selection = selections.get(reference);
+    if (!selection) {
+      return { isError: true, content: [{ type: 'text', text: 'This selection has expired or the runner restarted. Ask the user to share it again.' }] };
+    }
+    if (selection.png) return { content: [{ type: 'image', mimeType: 'image/png', data: selection.png }] };
+    return { structuredContent: selection, content: [{ type: 'text', text: JSON.stringify(selection) }] };
+  });
   registerTool(mcp, 'list_workbenches', 'List saved workbenches and their web addresses.', {}, async () => ({
     workbenches: (await store.list()).map(summary),
   }));

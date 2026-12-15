@@ -6,7 +6,8 @@ const data = JSON.parse(document.querySelector('#view-data').textContent);
 mountComposer(data);
 if (data.custom) mountViews(data);
 
-function mountViews({ id, custom, rows, actions }) {
+function mountViews(data) {
+  const { id, custom, rows, actions } = data;
   const filters = Array.from(document.querySelectorAll('.filters select'));
   const body = document.querySelector('tbody');
   const clear = document.querySelector('#clear');
@@ -63,7 +64,8 @@ function mountViews({ id, custom, rows, actions }) {
 
   function updateSelection() {
     error.hidden = true;
-    if (!visible.some(row => row.key === selectedKey)) selectedKey = null;
+    data.current = visible.find(row => row.key === selectedKey);
+    if (!data.current) selectedKey = null;
     clear.hidden = selectedKey === null;
     for (const { key, radio } of visible) {
       if (radio) radio.checked = key === selectedKey;

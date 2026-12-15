@@ -1,26 +1,32 @@
-export function mountComposer({ id }) {
+import { mountDraft } from './draft.js';
+
+export function mountComposer(data) {
   const form = document.querySelector('#ask');
-  const question = form.querySelector('#question');
+  const draft = mountDraft(data, refresh);
   const submit = form.querySelector('[type=submit]');
   const status = form.querySelector('#ask-status');
   const manual = form.querySelector('#manual-copy');
   const hint = status.textContent;
 
-  function prepareMessage() {
-    if (!question.value.trim()) return;
-    return `工作台：${id}\n\n${question.value}`;
-  }
-
-  question.addEventListener('input', () => {
-    submit.disabled = !prepareMessage();
+  function refresh() {
+    submit.disabled = !draft.valid();
     manual.hidden = true;
     status.textContent = hint;
-  });
+  }
 
-  form.addEventListener('submit', event => {
+  form.addEventListener('submit', async event => {
     event.preventDefault();
-    const message = prepareMessage();
-    if (message) copyMessage(message);
+    if (!draft.valid()) return;
+    submit.disabled = true;
+    draft.setBusy(true);
+    try {
+      await copyMessage(await draft.prepareMessage());
+    } catch (error) {
+      status.textContent = error.message;
+    } finally {
+      draft.setBusy(false);
+      submit.disabled = !draft.valid();
+    }
   });
 
   async function copyMessage(message) {

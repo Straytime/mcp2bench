@@ -260,7 +260,16 @@ test('a mixed table button reviews its own row and fixed arguments before writin
   action.args.note = 'Checked';
   const { document } = await openPage(t, client, actionExample);
   document.querySelector('[aria-label="选择 42"]').click();
-  document.querySelector('tbody tr:nth-child(2) button').click();
+  const actionButton = document.querySelector('tbody tr:nth-child(2) button');
+  for (const mode of ['#annotate-element', '#annotate-region']) {
+    document.querySelector(mode).click();
+    actionButton.click();
+    assert.equal(document.querySelector('dialog').open, false);
+    assert.equal(document.querySelector('tbody input:checked').value, '42');
+    assert.deepEqual(writes, []);
+  }
+  document.querySelector('#cancel-annotation').click();
+  actionButton.click();
   const dialog = document.querySelector('dialog[open]');
   assert.ok(dialog);
   assert.match(dialog.textContent, /添加备注.*43.*ci.*add_note.*Checked/s);

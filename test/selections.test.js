@@ -1,0 +1,264 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { call, startRunner, startSource, stop } from './helpers.js';
+import { openWorkbenchPage } from './workbench-page.js';
+
+async function openBuilds(t, changes = {}, search = '') {
+  const records = [
+    { id: 42, branch: 'main', seconds: 120, url: 'https://example.test/42' },
+    { id: 43, branch: 'release', seconds: 60, url: 'https://example.test/43' },
+  ];
+  const url = await startSource(t, mcp => {
+    mcp.registerTool('list_builds', { annotations: { readOnlyHint: true } }, () => ({
+      content: [{ type: 'text', text: JSON.stringify(records) }],
+    }));
+  });
+  const runner = await startRunner(t, { sources: { ci: { url } } });
+  const { client } = runner;
+  const { example } = (await call(client, 'get_workbench_design')).structuredContent;
+  const workbench = { ...example, custom: undefined, ...changes };
+  const saved = await call(client, 'save_workbench', { workbench });
+  assert.equal(saved.isError, undefined, saved.content[0].text);
+  const page = await openWorkbenchPage(t, saved.structuredContent.url + search);
+  const { document } = page;
+  const find = selector => document.querySelector(selector);
+  const copy = find('#ask [type=submit]');
+  async function copySelection() {
+    let clipboard;
+    document.defaultView.navigator.clipboard = { async writeText(text) { clipboard = text; } };
+    assert.equal(copy.disabled, false);
+    copy.click();
+    await t.waitFor(() => assert.ok(clipboard, find('#ask-status').textContent));
+    const [, args] = clipboard.match(/read_workbench_selection\((\{.+\})\)/);
+    const read = () => call(client, 'read_workbench_selection', JSON.parse(args));
+    return { clipboard, read };
+  }
+  return { ...runner, ...page, records, find, copy, copySelection };
+}
+
+test('annotation replaces the preview without following links or opening controls and Esc restores browsing', async t => {
+  const columns = [{ label: '构建页', path: '/url', type: 'link' }];
+  const { document, find, copy, copySelection } = await openBuilds(t, { rowKey: undefined, columns }, '?branch=release');
+  const { MouseEvent, KeyboardEvent, Event } = document.defaultView;
+  const select = find('select');
+  const link = find('tbody a');
+  const pick = find('#annotate-element');
+  const action = (target, name) => target.dispatchEvent(new MouseEvent(name, { bubbles: true, cancelable: true }));
+
+  pick.click();
+  find('tbody button').click();
+  assert.equal(find('[data-annotation-selected]'), find('tbody tr'));
+  assert.match(find('#selection').value, /整行.*第 2 行/);
+  const row = await (await copySelection()).read();
+  assert.deepEqual(row.structuredContent.cells, [
+    { label: '构建页', path: '/url', value: 'https://example.test/43' },
+  ]);
+  assert.equal(row.structuredContent.rowPosition, 2);
+  assert.equal(row.structuredContent.rowKey, undefined);
+
+  find('th').click();
+  assert.match(find('#selection').value, /表头.*构建页/);
+  assert.equal(find('tbody [data-annotation-selected]'), null);
+  assert.equal(action(select, 'pointerdown'), false);
+  select.click();
+  assert.match(find('#selection').value, /筛选.*分支.*release/);
+  find('#clear-selection').click();
+  assert.equal(copy.disabled, true);
+  assert.equal(pick.getAttribute('aria-pressed'), 'true');
+  assert.equal(action(link, 'auxclick'), false);
+  assert.equal(action(link, 'click'), false);
+  assert.match(find('#selection').value, /链接.*构建页/);
+  const note = find('#question');
+  note.value = '  还需要多久？  ';
+  note.dispatchEvent(new Event('input'));
+  const { clipboard, read } = await copySelection();
+  assert.ok(clipboard.endsWith(note.value));
+  const { structuredContent } = await read();
+  assert.equal(structuredContent.type, 'link');
+  assert.equal(structuredContent.rowPosition, 2);
+  assert.equal(structuredContent.url, 'https://example.test/43');
+
+  document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+  assert.equal(pick.getAttribute('aria-pressed'), 'false');
+  assert.equal(action(select, 'pointerdown'), true);
+  assert.equal(find('[data-annotation-hover]'), null);
+  find('#clear-selection').click();
+  assert.equal(note.value, '  还需要多久？  ');
+  assert.equal(find('[data-annotation-selected]'), null);
+});
+
+test('custom views keep the annotated record and filters when the live selection changes', async t => {
+  for (const full of [false, true]) {
+    const custom = { html: '<button>选中首行</button>', js: `document.querySelector('button').onclick = () => bench.select('42')` };
+    const { find, document, records, custom: chart, copySelection } = await openBuilds(t, {
+      custom, ...(full && { columns: undefined }),
+    }, '?branch=main');
+    await t.waitFor(() => assert.ok(chart.querySelector('button')));
+    chart.querySelector('button').click();
+    await t.waitFor(() => assert.equal(find('#clear').hidden, false));
+    find('#annotate-element').click();
+    if (!full) {
+      find('tbody input').click();
+      assert.match(find('#selection').value, /整行.*42/);
+    }
+    find('#custom').click();
+    assert.match(find('#selection').value, /自定义视图.*42/);
+    find('#cancel-annotation').click();
+    find('select').value = 'release';
+    find('select').dispatchEvent(new document.defaultView.Event('change'));
+    chart.defaultView.bench.select('43');
+    await t.waitFor(() => assert.equal(find('#clear').hidden, false));
+    assert.equal(find('[data-annotation-selected]'), null);
+    assert.match(find('#selection').value, /42.*main/);
+    const snapshot = await (await copySelection()).read();
+    assert.deepEqual(snapshot.structuredContent, {
+      workbench: 'build-duration', type: 'custom', source: 'ci', rowKey: '42', record: records[0], filters: { branch: 'main' },
+    });
+  }
+});
+
+function drag(document, start, end) {
+  const window = document.defaultView;
+  const content = document.querySelector('#workbench-content');
+  content.getBoundingClientRect = () => new window.DOMRect(10, 20, 240, 180);
+  content.setPointerCapture = () => {};
+  for (const [name, target, [clientX, clientY]] of [
+    ['pointerdown', document.querySelector('tbody td'), start], ['pointermove', content, end], ['pointerup', content, end],
+  ]) {
+    const event = new window.MouseEvent(name, { bubbles: true, cancelable: true, clientX, clientY });
+    Object.defineProperty(event, 'pointerId', { value: 1 });
+    target.dispatchEvent(event);
+  }
+}
+
+function simulateCanvas(window, host) {
+  // JSDOM has no layout or rasterizer. Exercise MCP delivery using a PNG from its browser boundary.
+  window.MessageChannel = class {
+    port1 = { close() {} };
+    port2 = { close() {}, postMessage: () => queueMicrotask(() => this.port1.onmessage()) };
+  };
+  window.CSSStyleDeclaration.prototype[Symbol.iterator] = Array.prototype[Symbol.iterator];
+  window.CSS = { supports: () => false };
+  window.Range.prototype.getBoundingClientRect = () => new window.DOMRect();
+  window.Range.prototype.getClientRects = () => [];
+  Object.defineProperty(window.HTMLIFrameElement.prototype, 'contentDocument', { get: () => null });
+  window.HTMLImageElement.prototype.decode = async function () {
+    const svg = decodeURIComponent(this.src.split(',')[1]);
+    const [, width, height] = svg.match(/<svg[^>]*width="(\d+)"[^>]*height="(\d+)"/);
+    Object.defineProperties(this, { naturalWidth: { value: Number(width) }, naturalHeight: { value: Number(height) } });
+  };
+  window.HTMLCanvasElement.prototype.getContext = () => ({
+    drawImage() {}, fillRect() {}, save() {}, restore() {}, setTransform() {},
+  });
+  window.HTMLCanvasElement.prototype.toDataURL = function () {
+    host.cropSize = [this.width, this.height];
+    return 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l7cAAAAASUVORK5CYII=';
+  };
+}
+
+
+test('a reverse drag clips to the workbench and shares the exact preview PNG through MCP', async t => {
+  const { document, find, copySelection } = await openBuilds(t);
+  const canvas = {};
+  simulateCanvas(document.defaultView, canvas);
+  const preview = find('#crop-preview');
+  find('#annotate-region').click();
+  drag(document, [70, 64], [-5, 4]);
+  await t.waitFor(() => assert.ok(preview.src, find('#annotation-hint').textContent));
+  assert.equal(preview.hidden, false);
+  assert.deepEqual(canvas.cropSize, [60, 44]);
+  const { clipboard, read } = await copySelection();
+  assert.doesNotMatch(clipboard, /iVBOR|base64|image\/png/);
+  assert.deepEqual((await read()).content, [{ type: 'image', mimeType: 'image/png', data: preview.src.split(',')[1] }]);
+  find('#clear-selection').click();
+  assert.equal(preview.hidden, true);
+  assert.equal(preview.hasAttribute('src'), false);
+});
+
+test('a crop touching an isolated view asks for point selection instead of sharing missing pixels', async t => {
+  const custom = { html: '<p>图表</p>', js: 'void 0' };
+  const { document, find, copy, custom: chart } = await openBuilds(t, { custom });
+  await t.waitFor(() => assert.ok(chart.querySelector('p')));
+  find('#custom').getBoundingClientRect = () => new document.defaultView.DOMRect(90, 30, 150, 100);
+  find('#annotate-region').click();
+  drag(document, [50, 35], [95, 80]);
+  assert.match(find('#annotation-hint').textContent, /自定义视图.*点选/);
+  assert.equal(copy.disabled, true);
+  assert.equal(find('#crop-preview').hidden, true);
+  find('#annotate-element').click();
+  find('#custom').click();
+  assert.equal(copy.disabled, false);
+});
+
+test('selection references work for ten minutes on the original runner only', async t => {
+  const { find, copy, document, client, dataDir } = await openBuilds(t);
+  find('#annotate-element').click();
+  find('tbody td').click();
+  const { promise, resolve } = Promise.withResolvers();
+  document.defaultView.navigator.clipboard = { async writeText(text) { resolve(text); } };
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  copy.click();
+  const [, args] = (await promise).match(/read_workbench_selection\((\{.+\})\)/);
+  const read = host => call(host, 'read_workbench_selection', JSON.parse(args));
+  t.mock.timers.tick(599_999);
+  assert.equal((await read(client)).structuredContent.value, 'main');
+  t.mock.timers.tick(1);
+  t.mock.timers.reset();
+  const expired = await read(client);
+  assert.equal(expired.isError, true);
+  assert.match(expired.content[0].text, /expired|no longer available/i);
+  const fresh = await startRunner(t, { dataDir });
+  const missing = await read(fresh.client);
+  assert.equal(missing.isError, true);
+  assert.equal(missing.content[0].text, expired.content[0].text);
+});
+
+test('a stopped runner keeps the selection and note for retry without copying an incomplete question', async t => {
+  const { server, client, dataDir, find, copy, document } = await openBuilds(t);
+  const port = server.address().port;
+  const question = find('#question');
+  question.value = '为什么？';
+  question.dispatchEvent(new document.defaultView.Event('input'));
+  find('#annotate-element').click();
+  find('tbody td').click();
+  const original = find('#selection').value;
+  let clipboard;
+  document.defaultView.navigator.clipboard = { async writeText(message) { clipboard = message; } };
+  await client.close();
+  await stop(server);
+  copy.click();
+  assert.equal(find('#clear-selection').disabled, true);
+  await t.waitFor(() => assert.match(find('#ask-status').textContent, /选区.*已保留/));
+  assert.equal(clipboard, undefined);
+  assert.equal(find('#selection').value, original);
+  assert.equal(question.value, '为什么？');
+  const restarted = await startRunner(t, { dataDir, port });
+  copy.click();
+  await t.waitFor(() => assert.ok(clipboard?.endsWith('为什么？')));
+  const [, args] = clipboard.match(/read_workbench_selection\((\{.+\})\)/);
+  const result = await call(restarted.client, 'read_workbench_selection', JSON.parse(args));
+  assert.equal(result.structuredContent.value, 'main');
+});
+
+test('pointing at a filtered cell previews the value and shares its snapshot through the clipboard and read-only MCP', async t => {
+  const { client, records, document, find, copySelection } = await openBuilds(t, {}, '?branch=release');
+  const cell = find('tbody td:nth-child(2)');
+  find('#annotate-element').click();
+  cell.dispatchEvent(new document.defaultView.MouseEvent('pointerover', { bubbles: true }));
+  assert.equal(find('[data-annotation-hover]'), cell);
+  cell.click();
+  assert.equal(find('[data-annotation-selected]'), cell);
+  assert.match(find('#selection').value, /单元格.*用时.*60.*43/);
+  const { clipboard, read } = await copySelection();
+  assert.match(clipboard, /工作台：build-duration/);
+  assert.doesNotMatch(clipboard, /release|seconds/);
+  const { tools } = await client.listTools();
+  assert.equal(tools.find(tool => tool.name === 'read_workbench_selection').annotations.readOnlyHint, true);
+  records[1].seconds = 99;
+  const result = await read();
+  assert.deepEqual(result.structuredContent, {
+    workbench: 'build-duration', type: 'cell', filters: { branch: 'release' },
+    source: 'ci', rowKey: '43', column: { label: '用时（秒）', path: '/seconds' }, value: '60',
+  });
+  assert.deepEqual(JSON.parse(result.content[0].text), result.structuredContent);
+});
