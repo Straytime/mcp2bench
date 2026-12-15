@@ -1,8 +1,15 @@
 import { randomUUID } from 'node:crypto';
 import { mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
+import { Script } from 'node:vm';
+import { transform } from 'esbuild';
+import { parseFragment } from 'parse5';
 import { z } from 'zod';
+import { readPointer, reviewAction } from './records.js';
 import { normalizeSavedSource, sourceLabel, sourceReference } from './sources.js';
+
+export { readPointer };
 
 export const identifier = z.string().regex(/^[a-z0-9][a-z0-9-]*$/).describe('Stable lowercase URL slug with digits and hyphens.');
 export const pointer = z.string().regex(/^(?:\/(?:[^~]|~[01])*)?$/)
@@ -30,6 +37,8 @@ const actionSchema = z.strictObject({
   args: z.record(z.string(), z.unknown()).optional().describe('Fixed tool arguments, such as a target repository.'),
   rowArgs: z.record(z.string(), pointer)
     .describe('Tool argument names mapped to JSON Pointers in the selected record.'),
+  inputArgs: z.array(z.string().min(1)).min(1).optional()
+    .describe('Text tool arguments supplied by the custom view through bench.requestAction.'),
   feedback: z.array(z.strictObject({
     when: equalityPredicate.describe('Match a field in the tool result to the specified value.'),
     message: z.string().trim().min(1).describe('Text shown on the result page when this rule matches.'),
@@ -48,18 +57,29 @@ export const workbenchSchema = z.strictObject({
   queries: z.array(querySchema).min(1).optional()
     .describe('Read queries whose records are combined in one table, in declaration order. Use either query or queries.'),
   rowKey: pointer.optional().describe('Path to a stable string or number that is unique across all records.'),
+  custom: z.strictObject({
+    html: z.string().min(1),
+    css: z.string().optional(),
+    js: z.string().min(1),
+  }).optional().describe('Isolated browser view. See get_workbench_design for the API and styles. Requires rowKey.'),
   columns: z.array(z.strictObject({
     label: z.string().trim().min(1),
     path: pointer,
     type: z.enum(['text', 'link']).optional().describe('Text by default; link renders a web address.'),
-  })).min(1),
+  })).min(1).optional().describe('Built-in table, optionally alongside custom. Omit only for a full custom view.'),
   filters: z.array(z.strictObject({
     id: identifier.describe('Unique URL parameter name for this filter.'),
     label: z.string().trim().min(1),
     path: pointer.describe('Path to a string field on each record.'),
   })).optional().describe('Dropdown filters populated with the current records, such as repository or branch.'),
   actions: z.array(actionSchema).optional().describe('Row actions shown on the saved workbench. Requires a stable rowKey.'),
-}).superRefine(({ actions, filters, queries, query, rowKey }, context) => {
+}).superRefine(({ actions, columns, custom, filters, queries, query, rowKey }, context) => {
+  if (!columns && !custom) {
+    context.addIssue({ code: 'custom', path: ['columns'], message: 'Provide columns or a custom view.' });
+  }
+  if (custom && rowKey === undefined) {
+    context.addIssue({ code: 'custom', path: ['rowKey'], message: 'A custom view requires a stable rowKey.' });
+  }
   if (Boolean(query) === Boolean(queries)) {
     context.addIssue({ code: 'custom', path: ['queries'], message: 'Provide either query or queries.' });
   }
@@ -74,16 +94,6 @@ export const workbenchSchema = z.strictObject({
     context.addIssue({ code: 'custom', path: ['actions'], message: 'Actions must have unique ids.' });
   }
 });
-
-export function readPointer(value, path) {
-  if (path === '') return value;
-  return path.slice(1).split('/').reduce((current, segment) => {
-    const key = segment.replaceAll('~1', '/').replaceAll('~0', '~');
-    return current !== null && typeof current === 'object' && Object.hasOwn(current, key)
-      ? current[key]
-      : undefined;
-  }, value);
-}
 
 function matches(value, { path, equals }) {
   return readPointer(value, path) === equals;
@@ -103,7 +113,7 @@ async function readRecords(query, sources) {
 }
 
 export async function readTable(workbench, sources) {
-  const { id, title, query, queries, rowKey, columns, filters } = workbench;
+  const { id, title, query, queries, rowKey, columns = [], filters, custom } = workbench;
   const records = (await Promise.all((queries ?? [query]).map(async item =>
     (await readRecords(item, sources)).map(record => ({ record, source: item.source }))))).flat();
   const keys = new Set();
@@ -118,10 +128,39 @@ export async function readTable(workbench, sources) {
     return { key, record, source, cells: columns.map(({ path }) => readPointer(record, path) ?? null) };
   });
   const actions = workbench.actions?.map(({ id, label }) => ({ id, label }));
-  return { id, title, columns, rows, ...(filters?.length && { filters }), ...(actions?.length && { actions }) };
+  return { id, title, columns, rows, ...(custom && { custom }), ...(filters?.length && { filters }), ...(actions?.length && { actions }) };
+}
+
+function checkControlTags(node) {
+  const { tagName, sourceCodeLocation } = node;
+  if (['button', 'label', 'select', 'textarea', 'form'].includes(tagName) && !sourceCodeLocation.endTag) {
+    throw new Error(`custom.html:${sourceCodeLocation.startLine} Missing </${tagName}>.`);
+  }
+  for (const child of node.childNodes ?? []) checkControlTags(child);
+}
+
+async function validateCustom({ html, css, js }) {
+  const fragment = parseFragment(html, {
+    sourceCodeLocationInfo: true,
+    onParseError({ startLine, code }) {
+      throw new Error(`custom.html:${startLine} ${code}`);
+    },
+  });
+  checkControlTags(fragment);
+  if (css) {
+    const { warnings } = await transform(css, { loader: 'css', sourcefile: 'custom.css' });
+    const problem = warnings.find(({ id }) => id === 'css-syntax-error');
+    if (problem) throw new Error(`custom.css:${problem.location.line} ${problem.text}`);
+  }
+  try {
+    new Script(js, { filename: 'custom.js' });
+  } catch (error) {
+    throw new Error(`${error.stack.split('\n')[0]} ${error.message}`);
+  }
 }
 
 export async function previewWorkbench(workbench, sources) {
+  if (workbench.custom) await validateCustom(workbench.custom);
   const table = await readTable(workbench, sources);
   for (const column of table.columns) {
     if (table.rows.length && table.rows.every(row => readPointer(row.record, column.path) === undefined)) {
@@ -134,23 +173,39 @@ export async function previewWorkbench(workbench, sources) {
     }
   }
   for (const action of workbench.actions ?? []) {
-    const validateArgs = await sources.writeArgsValidator(action);
-    for (const { key, record } of table.rows) {
-      const validation = validateArgs(actionArgs(action, record));
+    const bound = new Set(Object.keys(action.args ?? {}));
+    for (const [field, names] of [['rowArgs', Object.keys(action.rowArgs)], ['inputArgs', action.inputArgs ?? []]]) {
+      for (const name of names) {
+        if (bound.has(name)) throw new Error(`Action "${action.label}" ${field}: "${name}" is already bound.`);
+        bound.add(name);
+      }
+    }
+    if (action.inputArgs && !workbench.custom) throw new Error(`Action "${action.label}" inputArgs require a custom view.`);
+    const validateArgs = await sources.writeArgsValidator(action, bound);
+    for (const row of table.rows.length ? table.rows : [null]) {
+      const validation = validateArgs(row ? reviewAction(action, row).args : action.args ?? {});
       if (!validation.valid) {
-        throw new Error(`Action "${action.label}" has invalid arguments for row "${key}". ${validation.errorMessage}`);
+        const location = row ? ` for row "${row.key}"` : '';
+        throw new Error(`Action "${action.label}" has invalid arguments${location}. ${validation.errorMessage}`);
       }
     }
   }
-  return { ...table, rows: table.rows.map(({ key, cells }) => ({ key, cells })) };
+  return { ...table, rows: table.rows.map(({ key, cells, record }) => ({ key, cells, ...(workbench.custom && { record }) })) };
 }
 
-export async function runRowAction(workbench, action, rowKey, sources) {
+const actionRequest = z.strictObject({ review: z.unknown(), inputs: z.record(z.string(), z.string()) });
+
+export async function runRowAction(workbench, action, rowKey, sources, request = null) {
   const { rows } = await readTable(workbench, sources);
   const row = rows.find(({ key }) => key === rowKey);
   if (!row) return { status: 'missing-row' };
-  const args = actionArgs(action, row.record);
-  const result = await sources.write({ ...action, args });
+  if (request === null && workbench.custom) {
+    throw new Error('请先在工作台核对并确认操作。');
+  }
+  const { review, inputs } = request === null ? {} : actionRequest.parse(JSON.parse(request));
+  const current = reviewAction(action, row, inputs);
+  if (request !== null && !isDeepStrictEqual(review, current.review)) return { status: 'changed' };
+  const result = await sources.write({ ...action, args: current.args });
   if (result.status === 'no-reply') return result;
   if (action.feedback) {
     const rule = action.feedback.find(({ when }) => matches(result.value, when));
@@ -160,17 +215,6 @@ export async function runRowAction(workbench, action, rowKey, sources) {
   }
   const url = webUrl(readPointer(result.value, action.resultUrlPath));
   return url ? { status: 'success', url } : { status: 'unknown' };
-}
-
-function actionArgs(action, record) {
-  const fields = Object.entries(action.rowArgs).map(([argument, path]) => {
-    const value = readPointer(record, path);
-    if (value === undefined) {
-      throw new Error(`Action "${action.label}" needs a field at "${path}" for argument "${argument}".`);
-    }
-    return [argument, value];
-  });
-  return { ...action.args, ...Object.fromEntries(fields) };
 }
 
 export function webUrl(value) {

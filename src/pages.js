@@ -1,4 +1,6 @@
 import { readPointer, webUrl } from './workbenches.js';
+import { browserScript } from './browser.js';
+import { css } from './design.js';
 import { canAllowRead, canAllowWrite, canEditEndpoint, sourceConnectionPath } from './source-connections.js';
 
 const escapedCharacters = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
@@ -14,29 +16,55 @@ export function homePage(workbenches) {
   return page('MCP2bench', body);
 }
 
-export function tablePage({ id, title, columns, rows, actions = [], filters = [] }, searchParams) {
+let standalone;
+
+export async function workbenchPage({ id, title, columns = [], rows, actions: allActions = [], filters = [], custom }, searchParams, draft) {
+  const actions = allActions.filter(action => !action.inputArgs);
   const controls = filters.map(({ id, label, path }) => {
     const selected = searchParams.get(id) ?? '';
     const values = new Set([selected, ...rows.map(({ record }) => readPointer(record, path))]);
     const options = [...values].filter(value => typeof value === 'string' && value).sort();
     return { id, label, path, selected, options };
   });
-  const visibleRows = rows.filter(({ record }) => controls.every(({ path, selected }) =>
+  const visibleRows = custom ? rows : rows.filter(({ record }) => controls.every(({ path, selected }) =>
     selected === '' || readPointer(record, path) === selected));
+  const selectionHeading = custom ? '<th scope="col">选择</th>' : '';
   const headings = columns.map(({ label }) => `<th scope="col">${escapeHtml(label)}</th>`).join('');
   const actionHeading = actions.length ? '<th scope="col">操作</th>' : '';
-  const columnCount = columns.length + (actions.length ? 1 : 0);
+  const columnCount = columns.length + (actions.length ? 1 : 0) + (custom ? 1 : 0);
   const body = visibleRows.length
     ? visibleRows.map(({ key, cells }) => {
         const data = cells.map((value, index) => `<td>${cell(value, columns[index])}</td>`).join('');
-        return `<tr>${data}${actions.length ? actionCell(id, key, actions) : ''}</tr>`;
+        const radio = custom ? `<td><input type="radio" name="record" value="${escapeHtml(key)}" aria-label="选择 ${escapeHtml(key)}"></td>` : '';
+        return `<tr>${radio}${data}${actions.length ? actionCell(id, key, actions, custom) : ''}</tr>`;
       }).join('')
     : `<tr><td colspan="${columnCount}">暂无记录</td></tr>`;
-  const form = controls.length ? filterForm(controls) : '';
-  return page(title, `${form}<div class="table-scroll"><table><thead><tr>${headings}${actionHeading}</tr></thead><tbody>${body}</tbody></table></div>`, true);
+  const form = controls.length || custom ? filterForm(controls, custom) : '';
+  const table = columns.length ? `<div class="table-scroll"><table><thead><tr>${selectionHeading}${headings}${actionHeading}</tr></thead><tbody>${body}</tbody></table></div>` : '';
+  if (!custom) return page(title, form + table, true);
+  const data = {
+    id, custom, actions: allActions, draft,
+    rows: rows.map(({ key, record }) => ({
+      key, record, filterValues: filters.map(({ path }) => readPointer(record, path)),
+    })),
+  };
+  const script = await (standalone ??= browserScript('./standalone.js'));
+  return page(title, `${form}<p id="action-error" role="alert" hidden></p>
+    <div class="views">${table}<section id="custom"></section></div>
+    <dialog aria-labelledby="review-title">
+      <h2 id="review-title"></h2>
+      <p class="muted"></p><dl></dl>
+      <form method="post">
+        <input type="hidden" name="request">
+        <button type="button" autofocus>取消</button>
+        <button type="submit" class="primary">确认提交</button>
+      </form>
+    </dialog>
+    <script type="application/json" id="view-data">${JSON.stringify(data).replaceAll('<', '\\u003c')}</script>
+    ${script}`, true);
 }
 
-function filterForm(controls) {
+function filterForm(controls, custom) {
   const fields = controls.map(({ id, label, selected, options }) => {
     const values = options.map(value => {
       const escaped = escapeHtml(value);
@@ -44,14 +72,16 @@ function filterForm(controls) {
     }).join('');
     return `<label>${escapeHtml(label)} <select name="${escapeHtml(id)}"><option value="">全部</option>${values}</select></label>`;
   }).join('');
+  if (custom) return `<div class="filters">${fields}<output class="muted" id="count"></output><button id="clear" hidden>取消选择</button></div>`;
   return `<form method="get" class="filters">${fields}<button type="submit">筛选</button></form>`;
 }
 
-function actionCell(workbenchId, key, actions) {
+function actionCell(workbenchId, key, actions, custom) {
   const query = new URLSearchParams({ row: key });
-  const forms = actions.map(({ id, label }) =>
-    `<form method="post" action="/workbenches/${workbenchId}/actions/${id}?${query}"><button type="submit">${escapeHtml(label)}</button></form>`);
-  return `<td><div class="row-actions">${forms.join('')}</div></td>`;
+  const controls = actions.map(({ id, label }) => custom
+    ? `<button type="button" value="${id}">${escapeHtml(label)}</button>`
+    : `<form method="post" action="/workbenches/${workbenchId}/actions/${id}?${query}"><button type="submit">${escapeHtml(label)}</button></form>`);
+  return `<td><div class="row-actions">${controls.join('')}</div></td>`;
 }
 
 export function actionPage(workbench, action, result) {
@@ -75,6 +105,9 @@ export function actionPage(workbench, action, result) {
     }
     case 'missing-row':
       content = '<p>这条记录已经不在当前工作台中。请返回工作台查看最新记录。</p>';
+      break;
+    case 'changed':
+      content = '<p>操作或目标记录已更改。请返回工作台重新核对。</p>';
       break;
     case 'failed':
       content = `<p>操作失败。请到源系统核对后再试。</p><p>${escapeHtml(result.message)}</p>`;
@@ -175,22 +208,38 @@ function page(title, body, showHome = false) {
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${escapeHtml(title)}</title>
+<style id="bench-style">${css}</style>
 <style>
-  :root { font-family: system-ui, sans-serif; color: #202721; background: #f7f8f5; }
-  main { width: min(72rem, calc(100% - 3rem)); margin: 3rem auto; }
-  h1 { font-size: clamp(1.7rem, 4vw, 2.35rem); }
-  a { color: #176041; text-underline-offset: 0.2em; }
+  :root { background: #f6f8f7; }
+  main { width: min(76rem, calc(100% - 2rem)); margin: clamp(1rem, 4vw, 3rem) auto; }
+  nav a { font-size: .9rem; font-weight: 600; }
+  h1 { font-size: clamp(1.65rem, 4vw, 2.15rem); letter-spacing: -.025em; margin: 1rem 0 1.5rem; }
   li { margin-block: 0.6rem; }
-  .filters { display: flex; flex-wrap: wrap; align-items: end; gap: 0.75rem; margin-bottom: 1rem; }
-  .filters select { font: inherit; max-width: 100%; padding: 0.25rem 0.5rem; }
-  .table-scroll { overflow-x: auto; border: 1px solid #dce2da; border-radius: 0.65rem; background: #fff; }
+  .filters { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; margin-bottom: 1rem; }
+  .filters label { max-width: 100%; }
+  #count { margin-left: auto; }
+  .views { display: grid; gap: 1rem; min-height: 20rem; }
+  @media (min-width: 54rem) {
+    .views:has(.table-scroll) { grid-template-columns: minmax(0, 3fr) minmax(20rem, 2fr); }
+  }
+  .table-scroll, #custom { overflow: auto; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
+  .views .table-scroll { max-height: 65vh; }
+  #custom iframe { display: block; width: 100%; height: 65vh; border: 0; }
+  #custom [role=alert] { margin: 1rem; }
   table { width: 100%; border-collapse: collapse; }
-  th, td { padding: 0.8rem 1rem; border-bottom: 1px solid #e5e9e3; text-align: left; vertical-align: top; }
-  th { background: #eef2ed; }
+  th, td { padding: .8rem 1rem; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+  @media (max-width: 32rem) { th, td { padding-inline: .5rem; } }
+  th { background: #eef3f0; position: sticky; top: 0; white-space: nowrap; color: var(--muted); font-size: .875rem; }
+  tr:has(input:checked) { background: var(--selected); }
+  td input[type=radio] { width: 1rem; height: 1rem; cursor: pointer; }
   tr:last-child td { border-bottom: 0; }
   tbody a { overflow-wrap: anywhere; }
   .row-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
-  button { font: inherit; color: #176041; border: 1px solid #9ab2a3; background: #fff; border-radius: 0.3rem; padding: 0.25rem 0.6rem; cursor: pointer; }
+  dialog { width: min(32rem, 80vw); border: 1px solid var(--line); border-radius: var(--radius); color: inherit; overflow-wrap: anywhere; }
+  dialog::backdrop { background: #132e2959; }
+  dialog dt { color: var(--muted); font-size: .875rem; }
+  dialog dd { margin: 0 0 var(--space); white-space: pre-wrap; }
+  dialog form { display: flex; justify-content: end; gap: var(--space); }
 </style>
 </head>
 <body>

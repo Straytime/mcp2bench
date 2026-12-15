@@ -86,6 +86,14 @@ copilot --experimental --add-github-mcp-tool=list_issues \
 
 这个公开连接无需令牌。工具名是 `search_openai_docs`，结果数组在 `/hits`，标题和链接分别取 `/hierarchy/lvl1` 和 `/url`。[详细查阅台示例](docs/openai-docs-workbench.md)
 
+## 添加自定义视图或输入框
+
+优先用内置的列、筛选和行操作。需要图表、输入框或特殊布局时，让 Agent 调用 `get_workbench_design`，获取 [DESIGN.md](DESIGN.md)、共用样式、只读示例 `example` 和带备注表单的 `actionExample`。
+
+1. 设置稳定的 `rowKey`。保留 `columns` 就能在表格旁添加 `custom`，省略 `columns` 即可自定义整页主内容。用 `bench.subscribe` 展示筛选后的记录，用 `bench.select(key)` 选中记录。
+2. 从 `list_source_tools` 选择已授权的动作工具。固定参数放在 `args`，当前行的字段用 `rowArgs` 映射。按备注示例声明 `inputArgs: ["note"]` 后，按钮可调用 `bench.requestAction("add-note", { note: textarea.value })`。第一个参数是动作 ID。独立网页会展示目标和参数，用户确认后才提交。工作台包含自定义视图时，点击表格行按钮也需要确认。
+3. 修改已有工作台时，先用 `get_workbench` 取回定义。调用 `preview_workbench_draft` 预览，再用原 ID 调用 `save_workbench` 保存，地址保持不变。打开网页检查脚本交互。
+
 ## 搭建 GitHub 发布排查台
 
 创建有源仓库 Actions 读权限和目标仓库 Issues 写权限的 GitHub 令牌，将其放入启动运行器的环境变量 `GITHUB_MCP_TOKEN`。[GitHub 令牌设置](https://github.com/settings/personal-access-tokens)
@@ -212,22 +220,15 @@ copilot --experimental --add-github-mcp-tool=list_issues \
 
 ## 使用已保存的工作台
 
-### 在 Cursor 里发文字或标注
+让 Agent 用 `open_workbench` 打开已保存的工作台。GitHub 示例的工作台 ID 是 `release-triage`。在宿主内置浏览器或本地浏览器中打开返回的链接。收藏这个地址，换一条对话也能继续用。
 
-在 Cursor 本地 Agent 对话里，让 MCP2bench 用 `open_workbench` 打开已保存的工作台。GitHub 示例的工作台 ID 是 `release-triage`。输入文字并点击「交给 Agent」，即可发回打开工作台的对话。
+当表格和自定义视图在同一页时，从任意一处选择记录，两处都会同步更新。筛掉已选记录后，两处都会清空选择。
 
-- 「点选元素」可选中单元格、整行、表头、链接或筛选器。核对所选内容后，可加一句注释再发送。
-- 「框选区域」可在工作台的可见内容上拖出矩形，查看裁剪预览。可以附注释发送，也可以重新框选。Cursor 的 Agent 通过 `read_workbench_crop` 读取这张图。运行器将确认的 PNG 暂存在本机内存中，十分钟后或重启时清除。
-
-点击「退出标注」或按 Esc 恢复正常浏览。发送失败后，注释和选区会保留，可以重试。如果当前页面无法联系宿主，可以在对话里按名称或独立地址重新打开工作台。
-
-工作台设置了稳定的 `rowKey` 时，也可以直接选行提问，例如「这条失败在哪一步？」Agent 可用已配置的 GitHub MCP 只读工具查询所选构建。
-
-### 打开独立网页
-
-在浏览器直接打开保存的地址。以 GitHub 示例为例，按仓库或分支筛选后，选择一条失败构建并点击「创建排查单」。打开 GitHub 结果链接，核对 Issue 正文里的构建链接。如果结果不确定，先到 GitHub 核对再重试。
+以 GitHub 示例为例，按仓库或分支筛选后，选择一条失败构建并点击「创建排查单」。打开 GitHub 结果链接，核对 Issue 正文里的构建链接。如果结果不确定，先到 GitHub 核对再重试。
 
 用相同的数据目录、连接配置和端口重启运行器。原地址仍能打开已保存的工作台，并从数据源读取当前数据。
+
+需要讨论某条记录时，在对话里告诉 Agent 工作台 ID 和记录标识。从网页直接向对话发送消息或选区仍处于[实验阶段](docs/browser-delivery-probe.md)。部分宿主可能还会显示早期内嵌原型，详见[为什么使用网页工作台](docs/adr/0001-web-workbench.md)。
 
 ## 本地设置
 
@@ -239,6 +240,8 @@ copilot --experimental --add-github-mcp-tool=list_issues \
 
 ## 验收
 
-`npm test` 从公开的 MCP 和网页入口验证预览、保存、筛选、行操作和重启后重新打开，也验证内嵌工作台提交文字、元素和裁剪图，以及发送失败后的草稿保留。
+`npm test` 从公开的 MCP 和网页入口验证预览、保存、筛选、双向选择、动作参数校验和重启后重新打开。
 
-用 `node --test test/openai-docs.live.js` 联网验证公开的 OpenAI 文档 MCP。桌面验收使用 Cursor 的本地工作区，在同一个对话打开已保存的工作台，依次发送纯文字、带注释的单元格，以及跨单元格或只含部分单元格的裁剪图。核对 Agent 能定位到所选字段，并读出预览图中可见的内容。通过独立地址核对实时数据。GitHub 写回使用已授权的测试仓库，并在 GitHub 核对生成的 Issue。重启后从原地址换一条构建再次核对写回。
+在 Cursor 本地工作区让 Agent 先搭表格，再用 `get_workbench_design` 添加自定义视图。打开独立网页，分别从表格和自定义视图选择记录，筛掉所选记录后检查两处是否都取消选择。省略表格后再验一次。对带文本的操作，先取消并确认没有写入，再对已授权的测试记录确认一次，到来源核对内容和次数。
+
+用 `node --test test/openai-docs.live.js` 联网验证公开的 OpenAI 文档 MCP。桌面验收使用 Cursor 的本地工作区，打开已保存的工作台，通过回复中的独立网页链接核对实时数据。GitHub 写回使用已授权的测试仓库，并在 GitHub 核对生成的 Issue。重启后从原地址换一条构建再次核对写回。

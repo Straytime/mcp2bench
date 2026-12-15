@@ -38,6 +38,12 @@ const writeResultSchema = CallToolResultSchema.transform(result =>
 
 const argsValidator = schema => new AjvJsonSchemaValidator().getValidator(schema);
 
+function acceptsText(schema) {
+  const type = schema?.type;
+  if (type) return Array.isArray(type) ? type.includes('string') : type === 'string';
+  return schema?.anyOf?.some(acceptsText) || schema?.oneOf?.some(acceptsText);
+}
+
 class SourceAuthorizationError extends SourceConnectionError {}
 
 function authorizationRejection(error) {
@@ -282,8 +288,19 @@ export async function createSources(sourcesFile, env, dataDir, connectionUrl, cu
       return withTool({ source, tool }, 'read', async callTool =>
         unwrap(await callTool({ name: tool, arguments: args })) ?? null);
     },
-    writeArgsValidator(action) {
-      return withTool(action, 'write', (_, { inputSchema }) => argsValidator(inputSchema));
+    writeArgsValidator(action, bound) {
+      return withTool(action, 'write', (_, { inputSchema }) => {
+        const { inputArgs = [] } = action;
+        for (const name of inputArgs) {
+          if (!acceptsText(inputSchema.properties?.[name])) {
+            throw new Error(`Action "${action.label}" inputArgs: "${name}" must name a text argument of "${action.tool}".`);
+          }
+        }
+        const missing = inputSchema.required?.find(name => !bound.has(name));
+        if (missing) throw new Error(`Action "${action.label}" is missing required property '${missing}'.`);
+        // Required bindings are checked above. Preview can only validate values already available.
+        return argsValidator({ ...inputSchema, required: [] });
+      });
     },
     async write({ source, tool, args }) {
       return withTool({ source, tool }, 'write', async (callTool, { inputSchema }) => {

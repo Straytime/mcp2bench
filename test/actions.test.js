@@ -29,6 +29,17 @@ const feedbackWorkbench = {
   }],
 };
 
+const customWorkbench = {
+  ...workbench,
+  custom: { html: '<textarea></textarea>', js: 'bench.subscribe(() => {});' },
+  actions: [{
+    ...workbench.actions[0],
+    args: { owner: 'support', repo: 'incident-log' },
+    rowArgs: { title: '/url' },
+    inputArgs: ['body'],
+  }],
+};
+
 async function startBuildWorkbench(t, { enableWrite = true, createIssue, outputSchema, rpcError, token } = {}) {
   let builds = [
     { id: 42, url: 'https://builds.example/runs/42' },
@@ -41,7 +52,7 @@ async function startBuildWorkbench(t, { enableWrite = true, createIssue, outputS
     });
     mcp.registerTool('list_builds', { annotations: { readOnlyHint: true } }, listBuilds);
     mcp.registerTool('create_issue', {
-      inputSchema: { owner: z.string(), repo: z.string(), title: z.string(), body: z.string() },
+      inputSchema: { owner: z.string(), repo: z.string(), title: z.string(), body: z.string().min(2), priority: z.number().optional() },
       outputSchema,
     }, args => {
       writes.push(args);
@@ -72,6 +83,81 @@ async function startBuildWorkbench(t, { enableWrite = true, createIssue, outputS
 function rowAction(page, pageUrl, rowKey) {
   return actionTargets(page, pageUrl).find(target => target.searchParams.get('row') === rowKey);
 }
+
+test('a host can reserve a required text argument for the custom view without writing', async t => {
+  const { client, writes } = await startBuildWorkbench(t);
+  for (const tool of ['preview_workbench_draft', 'save_workbench']) {
+    const result = await call(client, tool, { workbench: customWorkbench });
+    assert.equal(result.isError, undefined, result.content[0].text);
+  }
+  const { structuredContent } = await call(client, 'get_workbench', { id: customWorkbench.id });
+  assert.deepEqual(structuredContent.workbench.actions[0].inputArgs, ['body']);
+  assert.deepEqual(writes, []);
+});
+
+test('preview and save locate conflicting, missing and non-text input arguments', async t => {
+  const { client, writes, setBuilds } = await startBuildWorkbench(t);
+  const [action] = customWorkbench.actions;
+  for (const [changes, error] of [
+    [{ inputArgs: ['body', 'body'] }, /inputArgs.*body/],
+    [{ inputArgs: ['body', 'repo'] }, /inputArgs.*repo/],
+    [{ inputArgs: ['body', 'title'] }, /inputArgs.*title/],
+    [{ rowArgs: { title: '/url', owner: '/id' } }, /rowArgs.*owner/],
+    [{ inputArgs: ['body', 'missing'] }, /inputArgs.*missing/],
+    [{ inputArgs: ['body', 'priority'] }, /inputArgs.*priority/],
+    [{ args: { repo: 'incident-log' } }, /required property 'owner'/],
+  ]) {
+    const draft = { ...customWorkbench, actions: [{ ...action, ...changes }] };
+    for (const tool of ['preview_workbench_draft', 'save_workbench']) {
+      const result = await call(client, tool, { workbench: draft });
+      assert.equal(result.isError, true);
+      assert.match(result.content[0].text, error);
+    }
+  }
+  const invalid = await call(client, 'save_workbench', { workbench: { ...customWorkbench, custom: undefined } });
+  assert.match(invalid.content[0].text, /inputArgs.*custom/);
+  setBuilds([]);
+  const missing = await call(client, 'save_workbench', {
+    workbench: { ...customWorkbench, actions: [{ ...action, args: { repo: 'incident-log' } }] },
+  });
+  assert.match(missing.content[0].text, /required property 'owner'/);
+  assert.deepEqual(writes, []);
+});
+
+test('a reviewed action submits only the declared text, fixed values and current row to its saved source', async t => {
+  const { client, writes, setBuilds } = await startBuildWorkbench(t);
+  const { structuredContent: saved } = await call(client, 'save_workbench', { workbench: customWorkbench });
+  const target = saved.url + '/actions/create-issue?row=42';
+  const review = {
+    id: 'create-issue', label: '创建排查单', source: 'ci', tool: 'create_issue', key: '42',
+    args: { owner: 'support', repo: 'incident-log', title: 'https://builds.example/runs/42' },
+  };
+  const inputs = { body: 'Please investigate' };
+  const submit = request => fetch(target, {
+    method: 'POST', headers: { Origin: new URL(saved.url).origin },
+    body: new URLSearchParams({ request: JSON.stringify(request) }),
+  });
+  const result = await submit({ review, inputs });
+  assert.equal(result.status, 200, await result.text());
+  assert.deepEqual(writes, [{ ...review.args, body: 'Please investigate' }]);
+
+  for (const invalid of [{}, { body: 'a' }, { body: 42 }, { ...inputs, repo: 'other' }, { ...inputs, title: 'other' }]) {
+    const rejected = await submit({ review, inputs: invalid });
+    assert.equal(rejected.ok, false);
+    assert.match(await rejected.text(), /body|repo|title/);
+  }
+  for (const changed of [{ key: '43' }, { source: 'other' }, { tool: 'other' }]) {
+    const stale = await submit({ review: { ...review, ...changed }, inputs });
+    assert.equal(stale.status, 409);
+  }
+  setBuilds([{ id: 42, url: 'https://builds.example/runs/42?new' }]);
+  const changed = await submit({ review, inputs });
+  assert.equal(changed.status, 409);
+  assert.match(await changed.text(), /重新核对/);
+  setBuilds([]);
+  assert.equal((await submit({ review, inputs })).status, 409);
+  assert.equal(writes.length, 1);
+});
 
 test('a saved feedback workbench reports the selected update and then zero updated records', async t => {
   const records = [

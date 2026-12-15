@@ -1,6 +1,8 @@
 import { App } from '@modelcontextprotocol/ext-apps';
 import { ErrorCode } from '@modelcontextprotocol/sdk/types.js';
 import { snapdom } from '@zumer/snapdom';
+import { mountCustomView } from './custom-view.js';
+import { visibleRows } from './records.js';
 
 const app = new App({ name: 'MCP2bench', version: '0.1.0' });
 const view = document.querySelector('#workbench');
@@ -10,6 +12,8 @@ const preview = document.querySelector('#crop-preview');
 const standalone = document.querySelector('#standalone');
 const filterBar = document.querySelector('#filters');
 const heading = document.querySelector('thead tr');
+const custom = document.querySelector('#custom');
+const review = document.querySelector('#review-action');
 const body = document.querySelector('tbody');
 const form = document.querySelector('#ask');
 const questionLabel = form.querySelector('label');
@@ -23,9 +27,11 @@ const cancelAnnotation = document.querySelector('#cancel-annotation');
 const annotationHint = document.querySelector('#annotation-hint');
 const status = document.querySelector('#status');
 const targets = new WeakMap();
-const targetLabels = { row: '整行', cell: '单元格', header: '表头', link: '链接', filter: '筛选' };
+const targetLabels = { row: '整行', cell: '单元格', header: '表头', link: '链接', filter: '筛选', custom: '自定义视图' };
 
 let table;
+let visible = [];
+let customView;
 let selected;
 let hovered;
 let annotationMode;
@@ -43,9 +49,12 @@ app.ontoolresult = result => {
   }
 
   table = result.structuredContent;
+  customView = undefined;
   setAnnotationMode();
   view.querySelector('h1').textContent = table.title;
   standalone.href = table.url;
+  standalone.textContent = table.custom ? '在独立网页打开自定义视图' : '独立网页';
+  document.querySelector('#records').hidden = !table.columns.length;
   heading.replaceChildren(...table.columns.map(({ label, path }) => {
     const cell = document.createElement('th');
     cell.scope = 'col';
@@ -60,6 +69,7 @@ app.ontoolresult = result => {
   heading.prepend(rowHeading);
   filters = table.filters.map(({ id, label, path }, index) => {
     const select = document.createElement('select');
+    select.name = id;
     select.add(new Option('全部', ''));
     const values = table.rows.map(row => row.filterValues[index]);
     for (const value of [...new Set(values)].filter(value => typeof value === 'string' && value).sort()) {
@@ -72,16 +82,27 @@ app.ontoolresult = result => {
     return select;
   });
   filterBar.replaceChildren(...filters.map(select => select.parentElement));
+  custom.hidden = !table.custom;
+  if (table.custom) {
+    registerTarget(custom, { type: 'custom', name: table.title });
+    customView = mountCustomView(custom, table.custom, { onSelect: selectRecord, onAction: requestAction });
+  }
   view.hidden = false;
   status.textContent = '';
   renderRows();
 };
 
 function renderRows() {
-  const rows = table.rows.filter(row => filters.every(({ value }, index) => !value || row.filterValues[index] === value));
-  if (selected?.row && !rows.includes(selected.row)) selectDraft();
+  visible = visibleRows(table.rows, filters);
   body.replaceChildren();
-  for (const row of rows) {
+  if (table.columns.length) renderTable();
+  if (selected?.row && !visible.includes(selected.row)) selectDraft();
+  else customView?.update(visible, selected?.row?.key ?? null);
+  showSelection();
+}
+
+function renderTable() {
+  for (const row of visible) {
     const line = body.insertRow();
     const rowCell = line.insertCell();
     hideOutsideAnnotation(rowCell);
@@ -97,6 +118,7 @@ function renderRows() {
       const radio = document.createElement('input');
       radio.type = 'radio';
       radio.name = 'record';
+      radio.value = row.key;
       radio.setAttribute('aria-label', `选择 ${row.key}`);
       radio.checked = selected?.row === row;
       radio.addEventListener('change', () => {
@@ -104,8 +126,7 @@ function renderRows() {
           selectElement(findTarget(radio));
           return;
         }
-        const context = `工作台选区（记录引用）：${JSON.stringify({ workbench: table.id, ...reference })}`;
-        selectDraft({ row, label: row.key, context });
+        selectRecord(row.key);
       });
       rowCell.append(radio);
     } else {
@@ -134,12 +155,19 @@ function renderRows() {
       }
     });
   }
-  if (!rows.length) {
+  if (!visible.length) {
     const cell = body.insertRow().insertCell();
     cell.colSpan = heading.cells.length;
     cell.textContent = '暂无记录';
   }
-  showSelection();
+}
+
+function selectRecord(key) {
+  if (sending || annotationMode || key === (selected?.row?.key ?? null)) return;
+  const row = visible.find(row => row.key === key);
+  if (!row) return selectDraft();
+  const context = `工作台选区（记录引用）：${JSON.stringify({ workbench: table.id, ...rowReference(row) })}`;
+  selectDraft({ row, label: row.key, context });
 }
 
 function rowReference(row) {
@@ -175,6 +203,7 @@ function setAnnotationMode(mode) {
   annotationMode = mode;
   stopDrag();
   const choosingElement = mode === 'element';
+  custom.tabIndex = choosingElement ? 0 : -1;
   if (mode) view.dataset.annotationMode = mode;
   else delete view.dataset.annotationMode;
   annotateElement.setAttribute('aria-pressed', String(choosingElement));
@@ -194,14 +223,16 @@ function setAnnotationMode(mode) {
 }
 
 function selectDraft(draft) {
+  review.hidden = true;
+  review.onclick = null;
   selected?.highlight?.removeAttribute('data-annotation-selected');
   selected = draft;
   selected?.highlight?.setAttribute('data-annotation-selected', '');
   if (selected?.png) preview.src = selected.png;
   else preview.removeAttribute('src');
   preview.hidden = !selected?.png;
-  const checked = body.querySelector('input:checked');
-  if (checked && !selected?.row) checked.checked = false;
+  for (const radio of body.querySelectorAll('input')) radio.checked = radio.value === selected?.row?.key;
+  customView?.update(visible, selected?.row?.key ?? null);
   status.textContent = '';
   showSelection();
 }
@@ -226,6 +257,10 @@ function setSending(value) {
 }
 
 function selectElement({ reference, highlight }) {
+  if (reference.type === 'custom') {
+    const active = filters.filter(select => select.value).map(({ name, value }) => [name, value]);
+    reference = { ...reference, filters: Object.fromEntries(active) };
+  }
   const value = reference.type === 'filter' ? highlight.querySelector('select').selectedOptions[0].textContent : reference.value;
   const label = [targetLabels[reference.type], reference.name, value].filter(Boolean).join(' · ');
   const context = `工作台选区（元素引用）：${JSON.stringify({ workbench: table.id, ...reference, value })}`;
@@ -282,13 +317,44 @@ view.addEventListener('click', async event => {
   const link = event.target.closest('a');
   if (!link || !app.getHostCapabilities()?.openLinks) return;
   event.preventDefault();
+  await openLink(link.href);
+});
+
+async function openLink(url) {
   try {
-    const result = await app.openLink({ url: link.href });
+    const result = await app.openLink({ url });
     if (result.isError) throw new Error();
   } catch {
-    status.textContent = '无法打开链接。';
+    status.textContent = `无法打开链接。请复制到浏览器中打开 ${url}`;
   }
-});
+}
+
+function requestAction(id, inputs) {
+  if (sending || annotationMode) return;
+  const action = table.actions?.find(item => item.id === id);
+  review.hidden = true;
+  if (!action || !selected?.row) {
+    status.textContent = action ? '请先选择一条记录。' : '工作台未声明此操作。';
+    return;
+  }
+  const key = selected.row.key;
+  status.textContent = '';
+  review.textContent = `在独立网页确认「${action.label}」 · ${key}`;
+  review.hidden = false;
+  review.onclick = async () => {
+    review.disabled = true;
+    try {
+      const reference = await stage('stage_workbench_draft', { workbench: table.id, id, key, inputs });
+      const url = `${table.url}/drafts/${reference}`;
+      if (app.getHostCapabilities()?.openLinks) await openLink(url);
+      else status.textContent = `请复制到浏览器中确认操作 ${url}`;
+    } catch {
+      status.textContent = '无法传递草稿。请在独立网页重新填写。';
+    } finally {
+      review.disabled = false;
+    }
+  };
+}
 
 clearSelection.addEventListener('click', () => selectDraft());
 
@@ -340,6 +406,15 @@ content.addEventListener('pointerup', async event => {
     return;
   }
 
+  // A sandboxed iframe cannot be captured by the parent document.
+  const box = custom.getBoundingClientRect();
+  if (!custom.hidden && x < box.right && x + width > box.left && y < box.bottom && y + height > box.top) {
+    stopDrag();
+    selectDraft();
+    status.textContent = '自定义视图无法截图。请用「点选元素」标注视图，或选中记录后提问。';
+    return;
+  }
+
   const capturing = drag;
   capturing.capturing = true;
   outline.hidden = true;
@@ -366,13 +441,15 @@ content.addEventListener('pointerup', async event => {
   }
 });
 
-async function stageCrop(png) {
-  const result = await app.callServerTool({
-    name: 'stage_workbench_crop',
-    arguments: { png: png.slice('data:image/png;base64,'.length) },
-  });
+async function stage(name, args) {
+  const result = await app.callServerTool({ name, arguments: args });
   const reference = result.content[0]?.text;
   if (result.isError || !reference) throw new Error();
+  return reference;
+}
+
+async function stageCrop(png) {
+  const reference = await stage('stage_workbench_crop', { png: png.slice('data:image/png;base64,'.length) });
   return `工作台选区（裁剪图）：工作台 ${table.id}，图片引用 ${reference}。请调用 read_workbench_crop 并传入 reference 读取裁剪图，再根据图像回复。`;
 }
 
@@ -383,7 +460,8 @@ async function clearSelectionContext() {
 }
 
 question.addEventListener('input', showSelection);
-form.addEventListener('submit', async event => {
+// Some hosts block form submission before dispatching the submit event.
+send.addEventListener('click', async event => {
   event.preventDefault();
   if (send.disabled) return;
 
