@@ -1,110 +1,114 @@
+import { mountComposer } from './composer.js';
 import { mountCustomView } from './custom-view.js';
 import { reviewAction, visibleRows } from './records.js';
 
-const { id, custom, rows, actions, draft } = JSON.parse(document.querySelector('#view-data').textContent);
-const filters = Array.from(document.querySelectorAll('.filters select'));
-const body = document.querySelector('tbody');
-const clear = document.querySelector('#clear');
-const count = document.querySelector('#count');
-const dialog = document.querySelector('dialog');
-const error = document.querySelector('#action-error');
-const form = dialog.querySelector('form');
-const view = mountCustomView(document.querySelector('#custom'), custom, { onSelect: select, onAction: requestAction });
-let visible;
-let selectedKey = draft?.key ?? null;
+const data = JSON.parse(document.querySelector('#view-data').textContent);
+mountComposer(data);
+if (data.custom) mountViews(data);
 
-function requestAction(actionId, inputs = {}) {
-  if (dialog.open) return;
-  const row = visible.find(row => row.key === selectedKey);
-  const action = actions.find(action => action.id === actionId);
-  let review, args;
-  try {
-    if (!row) throw new Error('请先选择记录。');
-    if (!action) throw new Error('工作台未声明此操作。');
-    ({ review, args } = reviewAction(action, row, inputs));
-  } catch (problem) {
-    error.textContent = problem.message;
-    error.hidden = false;
-    return;
+function mountViews(data) {
+  const { id, custom, rows, actions } = data;
+  const filters = Array.from(document.querySelectorAll('.filters select'));
+  const body = document.querySelector('tbody');
+  const clear = document.querySelector('#clear');
+  const count = document.querySelector('#count');
+  const dialog = document.querySelector('dialog');
+  const error = document.querySelector('#action-error');
+  const form = dialog.querySelector('form');
+  const view = mountCustomView(document.querySelector('#custom'), custom, { onSelect: select, onAction: requestAction });
+  let visible;
+  let selectedKey = null;
+
+  function requestAction(actionId, inputs = {}) {
+    if (dialog.open) return;
+    const row = visible.find(row => row.key === selectedKey);
+    const action = actions.find(action => action.id === actionId);
+    let review, args;
+    try {
+      if (!row) throw new Error('请先选择记录。');
+      if (!action) throw new Error('工作台未声明此操作。');
+      ({ review, args } = reviewAction(action, row, inputs));
+    } catch (problem) {
+      error.textContent = problem.message;
+      error.hidden = false;
+      return;
+    }
+    error.hidden = true;
+    dialog.querySelector('h2').textContent = review.label;
+    const source = typeof review.source === 'string' ? review.source : JSON.stringify(review.source);
+    dialog.querySelector('p').textContent = `记录 ${review.key} · ${source} / ${review.tool}`;
+    const details = dialog.querySelector('dl');
+    details.replaceChildren();
+    for (const [name, value] of Object.entries(args)) {
+      const term = document.createElement('dt');
+      const description = document.createElement('dd');
+      term.textContent = name;
+      description.textContent = typeof value === 'string' ? value : JSON.stringify(value);
+      details.append(term, description);
+    }
+    form.action = `/workbenches/${id}/actions/${review.id}?${new URLSearchParams({ row: review.key })}`;
+    form.elements.request.value = JSON.stringify({ review, inputs });
+    dialog.showModal();
   }
-  error.hidden = true;
-  dialog.querySelector('h2').textContent = review.label;
-  const source = typeof review.source === 'string' ? review.source : JSON.stringify(review.source);
-  dialog.querySelector('p').textContent = `记录 ${review.key} · ${source} / ${review.tool}`;
-  const details = dialog.querySelector('dl');
-  details.replaceChildren();
-  for (const [name, value] of Object.entries(args)) {
-    const term = document.createElement('dt');
-    const description = document.createElement('dd');
-    term.textContent = name;
-    description.textContent = typeof value === 'string' ? value : JSON.stringify(value);
-    details.append(term, description);
+
+  dialog.querySelector('[type=button]').addEventListener('click', () => dialog.close());
+  form.addEventListener('submit', () => {
+    form.querySelector('[type=submit]').disabled = true;
+  });
+
+  function select(key) {
+    if (dialog.open || key === selectedKey) return;
+    selectedKey = key;
+    updateSelection();
   }
-  form.action = `/workbenches/${id}/actions/${review.id}?${new URLSearchParams({ row: review.key })}`;
-  form.elements.request.value = JSON.stringify({ review, inputs });
-  dialog.showModal();
-}
 
-dialog.querySelector('[type=button]').addEventListener('click', () => dialog.close());
-form.addEventListener('submit', () => {
-  form.querySelector('[type=submit]').disabled = true;
-});
-
-function select(key) {
-  if (dialog.open || key === selectedKey) return;
-  selectedKey = key;
-  updateSelection();
-}
-
-function updateSelection() {
-  error.hidden = true;
-  if (!visible.some(row => row.key === selectedKey)) selectedKey = null;
-  clear.hidden = selectedKey === null;
-  for (const { key, radio } of visible) {
-    if (radio) radio.checked = key === selectedKey;
+  function updateSelection() {
+    error.hidden = true;
+    data.current = visible.find(row => row.key === selectedKey);
+    if (!data.current) selectedKey = null;
+    clear.hidden = selectedKey === null;
+    for (const { key, radio } of visible) {
+      if (radio) radio.checked = key === selectedKey;
+    }
+    view.update(visible, selectedKey);
   }
-  view.update(visible, selectedKey);
-}
 
-function filterRows() {
-  visible = visibleRows(rows, filters);
-  count.textContent = `${visible.length} 条记录`;
+  function filterRows() {
+    visible = visibleRows(rows, filters);
+    count.textContent = `${visible.length} 条记录`;
+    if (body) {
+      body.replaceChildren(...visible.map(row => row.line));
+      if (!visible.length) {
+        const cell = body.insertRow().insertCell();
+        cell.colSpan = document.querySelectorAll('th').length;
+        cell.textContent = '暂无记录';
+      }
+    }
+    updateSelection();
+  }
+
   if (body) {
-    body.replaceChildren(...visible.map(row => row.line));
-    if (!visible.length) {
-      const cell = body.insertRow().insertCell();
-      cell.colSpan = document.querySelectorAll('th').length;
-      cell.textContent = '暂无记录';
-    }
+    rows.forEach((row, index) => {
+      row.line = body.rows[index];
+      row.radio = row.line.querySelector('input[type=radio]');
+      row.radio.addEventListener('change', () => select(row.key));
+      for (const button of row.line.querySelectorAll('.row-actions button')) {
+        button.addEventListener('click', () => {
+          select(row.key);
+          requestAction(button.value);
+        });
+      }
+    });
   }
-  updateSelection();
-}
-
-if (body) {
-  rows.forEach((row, index) => {
-    row.line = body.rows[index];
-    row.radio = row.line.querySelector('input[type=radio]');
-    row.radio.addEventListener('change', () => select(row.key));
-    for (const button of row.line.querySelectorAll('.row-actions button')) {
-      button.addEventListener('click', () => {
-        select(row.key);
-        requestAction(button.value);
-      });
-    }
-  });
-}
-for (const filter of filters) {
-  filter.addEventListener('change', () => {
-    const url = new URL(location.href);
-    if (filter.value) url.searchParams.set(filter.name, filter.value);
-    else url.searchParams.delete(filter.name);
-    history.replaceState(null, '', url);
-    filterRows();
-  });
-}
-clear.addEventListener('click', () => select(null));
-filterRows();
-if (draft) {
-  history.replaceState(null, '', `/workbenches/${id}`);
-  requestAction(draft.id, draft.inputs);
+  for (const filter of filters) {
+    filter.addEventListener('change', () => {
+      const url = new URL(location.href);
+      if (filter.value) url.searchParams.set(filter.name, filter.value);
+      else url.searchParams.delete(filter.name);
+      history.replaceState(null, '', url);
+      filterRows();
+    });
+  }
+  clear.addEventListener('click', () => select(null));
+  filterRows();
 }

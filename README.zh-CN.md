@@ -43,6 +43,8 @@ Agent 通过 Streamable HTTP 接入 `http://127.0.0.1:4321/mcp`。运行器可�
 codex mcp add mcp2bench --url http://127.0.0.1:4321/mcp
 ```
 
+要从网页发问，请保持原 Codex 对话打开。用同一本机账号和 Codex 环境启动运行器，确保运行器的 `PATH` 能找到 `codex`。可用 `codex queue --help` 检查是否支持 `--thread` 和 `--message`。无需另启 Agent。
+
 Agent 用 `list_source_tools` 找到运行器能调用的工具，用 `preview_source_tool` 查看真实返回，再调用 `preview_workbench_draft` 和 `save_workbench`。宿主提示确认时，允许这次保存。保存后的地址可以直接在浏览器打开，也可以用 `list_workbenches` 找回。
 
 查询和动作都使用 `list_source_tools` 返回的 `source`。通过本机连接页接入的服务使用保存的来源引用。在 `sources.local.json` 中配置的 HTTP MCP 使用配置中的名称，例如 `"openai-docs"`。Copilot 使用由 `adapter` 和 `id` 组成的不透明引用，绑定选定的连接和账号。
@@ -220,7 +222,9 @@ copilot --experimental --add-github-mcp-tool=list_issues \
 
 ## 使用已保存的工作台
 
-让 Agent 用 `open_workbench` 打开已保存的工作台。GitHub 示例的工作台 ID 是 `release-triage`。在宿主内置浏览器或本地浏览器中打开返回的链接。收藏这个地址，换一条对话也能继续用。
+让 Agent 用 `open_workbench` 打开已保存的工作台。GitHub 示例的工作台 ID 是 `release-triage`。在宿主内置浏览器或本地浏览器中打开返回的链接。收藏页面加载后地址栏里的地址。这个地址和 `list_workbenches` 返回的链接都不绑定对话。
+
+当 Codex 提供对话编号时，`save_workbench` 和 `open_workbench` 还会返回临时协作链接 `collaborationUrl`。通过它打开网页，即可向本次对话提问。链接有效期为 8 小时，运行器重启后立即失效。筛选不会改变收件方。要换对话或更新链接，请在目标对话里让 Codex 重新打开工作台。
 
 当表格和自定义视图在同一页时，从任意一处选择记录，两处都会同步更新。筛掉已选记录后，两处都会清空选择。
 
@@ -228,7 +232,16 @@ copilot --experimental --add-github-mcp-tool=list_issues \
 
 用相同的数据目录、连接配置和端口重启运行器。原地址仍能打开已保存的工作台，并从数据源读取当前数据。
 
-需要讨论某条记录时，在对话里告诉 Agent 工作台 ID 和记录标识。从网页直接向对话发送消息或选区仍处于[实验阶段](docs/browser-delivery-probe.md)。部分宿主可能还会显示早期内嵌原型，详见[为什么使用网页工作台](docs/adr/0001-web-workbench.md)。
+在网页底部写下问题，核对 Codex 对话编号末六位，点击「发送给 Codex」。只有此时才会调用 `codex queue`。「已受理」表示命令执行成功，是否收到消息和回复请到原对话核对。
+
+没有收件方或链接已失效时，点击「复制问题」，把工作台 ID 和问题原文粘贴到想继续的对话中。如果浏览器拒绝写入剪贴板，手动复制页面选中的文字即可。发送失败或结果不确定时，页面会保留原稿，不会自动重发。请先到原对话核对，再决定是否重试。
+
+可以只发选区，也可以补充说明。
+
+- 「点选元素」会高亮单元格、整行、表头、链接、筛选器或整个自定义视图。要带上自定义视图中的记录，请先选中记录，再点选视图。选区保留标注时的记录和筛选条件。
+- 「框选区域」只预览并分享矩形内的 PNG。隔离的自定义视图无法截图，请改用点选。
+
+再次点选或框选可换选。「清除选区」移除选区，按 Esc 退出标注并保留草稿。核对预览后再发送或复制。消息会附上临时引用，接入同一运行器的 Agent 可用 `read_workbench_selection` 读取选区内容或原始 PNG。引用在 10 分钟后或运行器重启时失效。
 
 ## 本地设置
 
@@ -240,7 +253,7 @@ copilot --experimental --add-github-mcp-tool=list_issues \
 
 ## 验收
 
-`npm test` 从公开的 MCP 和网页入口验证预览、保存、筛选、双向选择、动作参数校验和重启后重新打开。
+`npm test` 从公开的 MCP 和网页入口验证预览、保存、筛选、双向选择、复制问题、动作参数校验和重启后重新打开。测试用临时程序记录 Codex 命令参数。核对实际收件时，用两条 Codex 对话分别打开同一张工作台，等本轮回复结束，再从两个网页发送不同的问题，到各自的原对话核对消息和回复。
 
 在 Cursor 本地工作区让 Agent 先搭表格，再用 `get_workbench_design` 添加自定义视图。打开独立网页，分别从表格和自定义视图选择记录，筛掉所选记录后检查两处是否都取消选择。省略表格后再验一次。对带文本的操作，先取消并确认没有写入，再对已授权的测试记录确认一次，到来源核对内容和次数。
 

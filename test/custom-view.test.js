@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { openCustomPage } from './custom-page.js';
+import { openWorkbenchPage } from './workbench-page.js';
 import { z } from 'zod';
 import { call, startRunner, startSource, stop } from './helpers.js';
 
@@ -139,8 +139,56 @@ async function openPage(t, client, workbench, search = '') {
   const saved = await call(client, 'save_workbench', { workbench });
   assert.equal(saved.isError, undefined, saved.content[0].text);
   const url = saved.structuredContent.url + search;
-  return openCustomPage(t, url);
+  return openWorkbenchPage(t, url);
 }
+
+test('a question can be copied verbatim from a table without a row key, a mixed view or a full custom view', async t => {
+  const { client, example } = await builds(t);
+  const { custom, rowKey, ...table } = example;
+  const { columns, ...full } = example;
+  for (const workbench of [table, example, full]) {
+    const { document } = await openPage(t, client, workbench, '?branch=release');
+    const { navigator, Event } = document.defaultView;
+    let clipboard;
+    navigator.clipboard = { async writeText(text) { clipboard = text; } };
+    const question = document.querySelector('textarea');
+    assert.ok(question?.labels.length, 'a labelled question field');
+    const copy = question.form.querySelector('[type=submit]');
+    assert.match(copy.textContent, /复制问题/);
+    assert.equal(copy.disabled, true);
+    question.value = '  \n ';
+    question.dispatchEvent(new Event('input'));
+    assert.equal(copy.disabled, true);
+
+    question.value = '  哪次构建最慢？\n请说明原因。  ';
+    question.dispatchEvent(new Event('input'));
+    copy.click();
+    await t.waitFor(() => assert.match(question.form.querySelector('[role=status]').textContent, /已复制.*粘贴/));
+    assert.equal(clipboard, '工作台：build-duration\n\n  哪次构建最慢？\n请说明原因。  ');
+    assert.equal(document.location.search, '?branch=release');
+  }
+});
+
+test('a blocked clipboard leaves a selectable message and an editable question', async t => {
+  const { client, example } = await builds(t);
+  const { document } = await openPage(t, client, example);
+  const { navigator, Event, DOMException } = document.defaultView;
+  navigator.clipboard = { async writeText() { throw new DOMException('Denied', 'NotAllowedError'); } };
+  const question = document.querySelector('textarea');
+  question.value = '为什么变慢了？';
+  question.dispatchEvent(new Event('input'));
+  question.form.querySelector('[type=submit]').click();
+  const status = question.form.querySelector('[role=status]');
+  await t.waitFor(() => assert.match(status.textContent, /手动复制.*粘贴/));
+  const manual = document.activeElement;
+  assert.equal(manual.hidden, false);
+  assert.equal(manual.value.slice(manual.selectionStart, manual.selectionEnd), '工作台：build-duration\n\n为什么变慢了？');
+  assert.equal(question.value, '为什么变慢了？');
+  question.value = '按分支对比';
+  question.dispatchEvent(new Event('input'));
+  assert.equal(manual.hidden, true);
+  assert.doesNotMatch(status.textContent, /手动复制/);
+});
 
 test('the full-page script receives filtered data with shared styles and no table or runner credentials', async t => {
   const { client, example, records, css } = await builds(t);
@@ -212,7 +260,16 @@ test('a mixed table button reviews its own row and fixed arguments before writin
   action.args.note = 'Checked';
   const { document } = await openPage(t, client, actionExample);
   document.querySelector('[aria-label="选择 42"]').click();
-  document.querySelector('tbody tr:nth-child(2) button').click();
+  const actionButton = document.querySelector('tbody tr:nth-child(2) button');
+  for (const mode of ['#annotate-element', '#annotate-region']) {
+    document.querySelector(mode).click();
+    actionButton.click();
+    assert.equal(document.querySelector('dialog').open, false);
+    assert.equal(document.querySelector('tbody input:checked').value, '42');
+    assert.deepEqual(writes, []);
+  }
+  document.querySelector('#cancel-annotation').click();
+  actionButton.click();
   const dialog = document.querySelector('dialog[open]');
   assert.ok(dialog);
   assert.match(dialog.textContent, /添加备注.*43.*ci.*add_note.*Checked/s);
