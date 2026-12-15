@@ -3,6 +3,7 @@ import { text } from 'node:stream/consumers';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { z } from 'zod';
+import { createCodex } from './codex.js';
 import { guide } from './design.js';
 import { actionPage, homePage, messagePage, sourceConnectionPage, workbenchPage } from './pages.js';
 import { sourceConnectionPath, sourceConnectionRequest, sourceEndpoint } from './source-connections.js';
@@ -13,6 +14,7 @@ export async function createRunner({ dataDir = '.workbench', sourcesFile, env = 
   const sources = await createSources(sourcesFile, env, dataDir, source =>
     runnerUrl(server.address().port) + sourceConnectionPath(source), cursorSdk);
   const store = createWorkbenchStore(dataDir);
+  const codex = createCodex(env);
 
   const server = createServer(async (request, response) => {
     const port = request.socket.localPort;
@@ -32,7 +34,7 @@ export async function createRunner({ dataDir = '.workbench', sourcesFile, env = 
         return;
       }
 
-      const mcp = createWorkbenchMcp({ sources, store, baseUrl });
+      const mcp = createWorkbenchMcp({ sources, store, baseUrl, codex });
       const transport = new StreamableHTTPServerTransport({ enableJsonResponse: true });
       response.on('close', () => void mcp.close());
       await mcp.connect(transport);
@@ -68,6 +70,17 @@ export async function createRunner({ dataDir = '.workbench', sourcesFile, env = 
         return;
       }
 
+      const sendMatch = pathname.match(/^\/workbenches\/([^/]+)\/send$/);
+      if (sendMatch && request.method === 'POST') {
+        if (origin !== 'http://' + host) {
+          response.writeHead(403).end();
+          return;
+        }
+        const status = await codex.send(sendMatch[1], JSON.parse(await text(request))).catch(() => 502);
+        response.writeHead(status).end();
+        return;
+      }
+
       const actionMatch = pathname.match(/^\/workbenches\/([^/]+)\/actions\/([^/]+)$/);
       if (actionMatch && actionMatch.slice(1).every(id => identifier.safeParse(id).success)) {
         if (request.method !== 'POST') {
@@ -100,7 +113,8 @@ export async function createRunner({ dataDir = '.workbench', sourcesFile, env = 
         const workbench = await store.get(match[1]);
         if (workbench) {
           const { rows } = await readTable(workbench, sources);
-          sendPage(response, 200, await workbenchPage({ ...workbench, rows }, searchParams));
+          const target = codex.lookup(workbench.id, searchParams.get('_codex'));
+          sendPage(response, 200, await workbenchPage({ ...workbench, rows }, searchParams, target?.slice(-6)));
           return;
         }
       }
@@ -226,12 +240,14 @@ function manualCredential(fields) {
   return type === 'bearer' ? { type, value } : { type, header, value };
 }
 
-function createWorkbenchMcp({ sources, store, baseUrl }) {
+function createWorkbenchMcp({ sources, store, baseUrl, codex }) {
   const mcp = new McpServer({ name: 'mcp2bench', version: '0.1.0' }, {
-    instructions: 'To build a workbench, list external tools, preview a source read and prefer built-in columns and filters. Use get_workbench_design before adding custom views. To edit, begin with get_workbench. Preview the draft, then save and share its web address. If a source needs a connection or tool permissions, share its local connection URL. Ask the user to return to the same task after connecting and reuse the same source reference. Ask the user to enable only verified read-only tools for queries when annotations are missing. Use writable tools only as row actions on saved workbenches.',
+    instructions: 'To build a workbench, list external tools, preview a source read and prefer built-in columns and filters. Use get_workbench_design before adding custom views. To edit, begin with get_workbench. Preview the draft, then save and share its web address. On save or open, share collaborationUrl for this conversation when available. If a source needs a connection or tool permissions, share its local connection URL. Ask the user to return to the same task after connecting and reuse the same source reference. Ask the user to enable only verified read-only tools for queries when annotations are missing. Use writable tools only as row actions on saved workbenches.',
   });
   const summary = ({ id, title }) => ({ id, title, url: `${baseUrl}/workbenches/${id}` });
-  const webLink = ({ title, url }) => `${title} · [Open in browser](${url})`;
+  const webLink = ({ title, url, collaborationUrl }) => collaborationUrl
+    ? `${title} · [Open for this Codex conversation](${collaborationUrl}) · [Bookmark](${url})`
+    : `${title} · [Open in browser](${url})`;
   async function load(id) {
     const workbench = await store.get(id);
     if (!workbench) throw new Error(`No saved workbench with id "${id}".`);
@@ -258,21 +274,21 @@ function createWorkbenchMcp({ sources, store, baseUrl }) {
   registerTool(mcp, 'preview_workbench_draft', 'Check a draft with live read-only queries without saving or executing custom code.', {
     workbench: workbenchSchema,
   }, async ({ workbench }) => previewWorkbench(workbench, sources));
-  registerTool(mcp, 'save_workbench', 'Validate a workbench with live reads, save it under its stable id, and return its web address.', {
+  registerTool(mcp, 'save_workbench', 'Validate a workbench with live reads, save it under its stable id, and share its collaborationUrl when available, otherwise url.', {
     workbench: workbenchSchema,
-  }, async ({ workbench }) => {
+  }, async ({ workbench }, extra) => {
     await previewWorkbench(workbench, sources);
     await store.save(workbench);
-    return summary(workbench);
+    return codex.connect(summary(workbench), extra);
   }, { readOnlyHint: false, format: webLink });
   registerTool(mcp, 'list_workbenches', 'List saved workbenches and their web addresses.', {}, async () => ({
     workbenches: (await store.list()).map(summary),
   }));
-  registerTool(mcp, 'open_workbench', 'Read current data from a saved workbench. Include its clickable web link in your reply.', { id: identifier }, async ({ id }) => {
+  registerTool(mcp, 'open_workbench', 'Read current data from a saved workbench. Link to collaborationUrl when available, otherwise url.', { id: identifier }, async ({ id }, extra) => {
     const workbench = await load(id);
     const { columns, filters, actions, rows } = await readTable(workbench, sources);
     return {
-      ...summary(workbench), columns, filters, actions,
+      ...codex.connect(summary(workbench), extra), columns, filters, actions,
       rows: rows.map(({ key, source, cells, record }) => ({ key, source, cells, ...(workbench.custom && { record }) })),
     };
   }, { format: webLink });
@@ -280,9 +296,9 @@ function createWorkbenchMcp({ sources, store, baseUrl }) {
 }
 
 function registerTool(mcp, name, description, inputSchema, run, { readOnlyHint = true, format = JSON.stringify } = {}) {
-  mcp.registerTool(name, { description, inputSchema, annotations: { readOnlyHint } }, async inputs => {
+  mcp.registerTool(name, { description, inputSchema, annotations: { readOnlyHint } }, async (inputs, extra) => {
     try {
-      const value = await run(inputs);
+      const value = await run(inputs, extra);
       return { structuredContent: value, content: [{ type: 'text', text: format(value) }] };
     } catch (error) {
       return { isError: true, content: [{ type: 'text', text: error.message }] };

@@ -8,6 +8,9 @@ export async function openWorkbenchPage(t, url) {
     url, runScripts: 'dangerously', virtualConsole: new VirtualConsole(),
     beforeParse(window) {
       window.MessageChannel = MessageChannel;
+      window.fetch = (resource, options) => fetch(new URL(resource, url), {
+        ...options, headers: { Origin: window.location.origin, ...options?.headers },
+      });
       window.HTMLDialogElement.prototype.showModal = function () { this.open = true; };
       window.HTMLDialogElement.prototype.close = function () { this.open = false; };
     },

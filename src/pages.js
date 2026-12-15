@@ -18,7 +18,7 @@ export function homePage(workbenches) {
 
 let standalone;
 
-export async function workbenchPage({ id, title, columns = [], rows, actions: allActions = [], filters = [], custom }, searchParams) {
+export async function workbenchPage({ id, title, columns = [], rows, actions: allActions = [], filters = [], custom }, searchParams, codexTarget) {
   const actions = allActions.filter(action => !action.inputArgs);
   const controls = filters.map(({ id, label, path }) => {
     const selected = searchParams.get(id) ?? '';
@@ -39,7 +39,7 @@ export async function workbenchPage({ id, title, columns = [], rows, actions: al
         return `<tr>${radio}${data}${actions.length ? actionCell(id, key, actions, custom) : ''}</tr>`;
       }).join('')
     : `<tr><td colspan="${columnCount}">暂无记录</td></tr>`;
-  const form = controls.length || custom ? filterForm(controls, custom) : '';
+  const form = controls.length || custom ? filterForm(controls, custom, codexTarget && searchParams.get('_codex')) : '';
   const table = columns.length ? `<div class="table-scroll"><table><thead><tr>${selectionHeading}${headings}${actionHeading}</tr></thead><tbody>${body}</tbody></table></div>` : '';
   const data = custom ? {
     id, custom, actions: allActions,
@@ -63,11 +63,15 @@ export async function workbenchPage({ id, title, columns = [], rows, actions: al
     <form id="ask">
       <div class="ask-heading">
         <label for="question">向 Agent 提问</label>
-        <span id="ask-status" role="status">未关联对话，复制后请粘贴。</span>
+        ${codexTarget ? `<span id="ask-target">Codex 对话 · …${codexTarget}</span>` : ''}
+        <span id="ask-status" role="status">${codexTarget ? '' : '未关联对话，复制后请粘贴。'}</span>
       </div>
       <div class="ask-input">
         <textarea id="question" rows="1" placeholder="写下关于这张工作台的问题…"></textarea>
-        <button type="submit" class="primary" disabled>复制问题</button>
+        <div class="ask-actions">
+          ${codexTarget ? '<button type="button" id="copy-question" disabled>复制问题</button>' : ''}
+          <button type="submit" class="primary" disabled>${codexTarget ? '发送给 Codex' : '复制问题'}</button>
+        </div>
       </div>
       <textarea id="manual-copy" aria-label="手动复制的完整问题" rows="3" readonly hidden></textarea>
     </form>
@@ -75,7 +79,7 @@ export async function workbenchPage({ id, title, columns = [], rows, actions: al
     ${script}`, true);
 }
 
-function filterForm(controls, custom) {
+function filterForm(controls, custom, handoff) {
   const fields = controls.map(({ id, label, selected, options }) => {
     const values = options.map(value => {
       const escaped = escapeHtml(value);
@@ -84,7 +88,8 @@ function filterForm(controls, custom) {
     return `<label>${escapeHtml(label)} <select name="${escapeHtml(id)}"><option value="">全部</option>${values}</select></label>`;
   }).join('');
   if (custom) return `<div class="filters">${fields}<output class="muted" id="count"></output><button id="clear" hidden>取消选择</button></div>`;
-  return `<form method="get" class="filters">${fields}<button type="submit">筛选</button></form>`;
+  const hidden = handoff ? `<input type="hidden" name="_codex" value="${escapeHtml(handoff)}">` : '';
+  return `<form method="get" class="filters">${fields}${hidden}<button type="submit">筛选</button></form>`;
 }
 
 function actionCell(workbenchId, key, actions, custom) {
@@ -255,6 +260,10 @@ function page(title, body, showHome = false) {
   .ask-heading { display: flex; align-items: baseline; flex-wrap: wrap; gap: .25rem .75rem; }
   .ask-heading label { font-weight: 600; }
   .ask-input { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: var(--space); }
+  .ask-actions { display: flex; justify-content: end; gap: var(--space); }
+  @media (max-width: 32rem) {
+    .ask-input { grid-template-columns: minmax(0, 1fr); }
+  }
   #ask textarea { width: 100%; resize: vertical; field-sizing: content; max-height: 8rem; }
   dialog { width: min(32rem, 80vw); border: 1px solid var(--line); border-radius: var(--radius); color: inherit; overflow-wrap: anywhere; }
   dialog::backdrop { background: #132e2959; }
