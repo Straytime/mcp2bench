@@ -222,26 +222,15 @@ The GitHub release triage example above uses action-level `resultUrlPath: "/url"
 
 ## Use a saved workbench
 
-In a local Cursor Agent conversation, ask the agent to call `open_workbench` with the saved ID, such as `release-triage`. If the chat shows only text, open the standalone link in the reply or copy the URL from the tool result into your browser.
+Ask the agent to call `open_workbench` with the saved ID, such as `release-triage`. Open the link in the host’s built-in browser or your local browser. Bookmark it to use the same workbench in another conversation.
 
-### Send text or annotations in chat
+When a table and a custom view share a page, selecting a record in either view updates both. Filtering out the selected record clears the selection.
 
-These controls are available when the host supports MCP Apps and displays the workbench in chat. Type a message and use the send-to-agent button to send it to the conversation that opened the workbench.
-
-- Use element selection to choose a cell, row, column header, link, filter, or the entire custom view. Check the selected label and add an optional note before sending.
-- Drag over the table to preview a crop. Crops cannot include the isolated custom view. Use element selection to share that view with its current filters. Add an optional note and send the preview, or drag again to change the selection. Cursor's agent reads the image with `read_workbench_crop`. The local runner keeps the confirmed PNG in memory for ten minutes, or until it restarts.
-
-Use the control for exiting annotation mode or press Esc to return to normal browsing. If sending fails, the workbench keeps your note and selection for retry. If the workbench cannot reach the conversation, ask the agent to reopen it by name or standalone URL.
-
-With a stable `rowKey`, select a record in either view and ask a question such as “What step failed?” Both views share filters and selection. If the host blocks the custom view, use the standalone link or copy the address from `open_workbench` into a browser.
-
-When the custom view requests an action, click the review button to take the selected record and draft to the standalone page. The local runner keeps the draft in memory until you open the link, ten minutes pass, or the runner restarts. Only confirming on that page submits the action.
-
-### Open the standalone page
-
-Open the saved address directly in a browser. In the GitHub example, filter by repository or branch, select a failed run, and choose **Create triage issue**. Open the result link on GitHub and verify that the issue body contains the selected build URL. If the result is uncertain, check GitHub before retrying.
+In the GitHub example, filter by repository or branch, select a failed run, and choose **Create triage issue**. Open the result link on GitHub and verify that the issue body contains the selected build URL. If the result is uncertain, check GitHub before retrying.
 
 Reuse the same data directory, source configuration, and port after a restart. The same address opens the saved workbench and reads current data from its sources.
+
+To discuss a record, give the agent the workbench ID and record key in your conversation. Sending messages or selections directly from the page is still [experimental](docs/browser-delivery-probe.md). Some hosts may also show an older embedded preview. See [why workbenches open in a browser](docs/adr/0001-web-workbench.md).
 
 ## Local settings
 
@@ -253,8 +242,8 @@ Reuse the same data directory, source configuration, and port after a restart. T
 
 ## Verification
 
-`npm test` checks preview, saving, filtering, shared selection, action validation and reopening after a restart through the public MCP and web interfaces. It also verifies text, element and crop delivery through the embedded workbench, including keeping the draft after a failed send.
+`npm test` checks preview, saving, filtering, shared selection, action validation and reopening after a restart through the public MCP and web interfaces.
 
 In a local Cursor workspace, ask the Agent to build a table, then add a custom view using `get_workbench_design`. Open the standalone URL, select a row from each view and filter it out. Check that both selections clear. Repeat with a full custom view. For a text action, cancel first and verify no change. Confirm once on an authorized test record and check the exact text at the source.
 
-Run `node --test test/openai-docs.live.js` to check the public OpenAI Docs MCP over the network. For desktop acceptance, open a saved workbench in a local Cursor workspace and check live data at the standalone link in the reply. If the host displays the MCP App, send text, a cell with a note, and a crop crossing cells or cutting through part of one in the same conversation. Confirm the agent identifies the exact field and can describe content visible in the preview. For GitHub write-back acceptance, use an authorized test repository and check the resulting issue on GitHub. Restart the runner and use the same workbench address to repeat the check on another build.
+Run `node --test test/openai-docs.live.js` to check the public OpenAI Docs MCP over the network. For desktop acceptance, open a saved workbench in a local Cursor workspace and check live data at the standalone link in the reply. For GitHub write-back acceptance, use an authorized test repository and check the resulting issue on GitHub. Restart the runner and use the same workbench address to repeat the check on another build.
