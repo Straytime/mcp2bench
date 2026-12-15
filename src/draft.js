@@ -1,4 +1,5 @@
 import { mountCrop } from './crop.js';
+import { announce } from './notice.js';
 
 const labels = { cell: '单元格', row: '整行', link: '链接', header: '表头', filter: '筛选', custom: '自定义视图' };
 
@@ -62,7 +63,7 @@ export function mountDraft(data, onChange) {
   const crop = mountCrop(content, hint, select, onChange);
   let mode;
   let hover;
-  let selected;
+  let highlightedElement;
   let selection;
 
   function showHover(element) {
@@ -74,14 +75,14 @@ export function mountDraft(data, onChange) {
   function setMode(next) {
     mode = next;
     content.dataset.annotationMode = mode;
-    if (mode !== 'element') selected?.removeAttribute('data-annotation-selected');
+    if (mode !== 'element') highlightedElement?.removeAttribute('data-annotation-selected');
     if (crop.active()) crop.stop();
     const frame = content.querySelector('iframe');
     if (frame) frame.inert = Boolean(mode);
     pick.setAttribute('aria-pressed', String(mode === 'element'));
     region.setAttribute('aria-pressed', String(mode === 'region'));
     exit.hidden = hint.hidden = !mode;
-    hint.textContent = mode === 'element' ? '点击高亮元素可换选，按 Esc 退出标注。' : '拖动框选工作台，按 Esc 退出标注。';
+    announce(hint, mode === 'element' ? '点击高亮元素可换选，按 Esc 退出标注。' : '拖动框选工作台，按 Esc 退出标注。');
     for (const element of content.querySelectorAll('td[data-annotation-target]:not(:has(button, input)), th[data-annotation-target], #custom')) {
       if (mode === 'element') element.tabIndex = 0;
       else element.removeAttribute('tabindex');
@@ -90,9 +91,9 @@ export function mountDraft(data, onChange) {
   }
 
   function select(context, label = '', highlight) {
-    selected?.removeAttribute('data-annotation-selected');
-    selected = highlight;
-    selected?.setAttribute('data-annotation-selected', '');
+    highlightedElement?.removeAttribute('data-annotation-selected');
+    highlightedElement = highlight;
+    highlightedElement?.setAttribute('data-annotation-selected', '');
     selection = context;
     if (selection?.png) image.src = 'data:image/png;base64,' + selection.png;
     else image.removeAttribute('src');
@@ -105,16 +106,20 @@ export function mountDraft(data, onChange) {
 
   function choose({ context, highlight }) {
     if (pick.disabled) return;
-    const active = Array.from(content.querySelectorAll('.filters select')).filter(select => select.value);
-    const filters = Object.fromEntries(active.map(select => [select.name, select.value]));
+    const params = new URLSearchParams(location.search);
+    const filters = {};
+    for (const { id } of data.filters) {
+      const applied = params.get(id);
+      if (applied) filters[id] = applied;
+    }
     if (context.type === 'custom' && data.current) {
       const { key, source, record } = data.current;
       context = { ...context, rowKey: key, source, record };
     }
     const value = context.filter ? highlight.querySelector('select').selectedOptions[0].textContent : context.value;
-    const record = context.rowKey ? `记录 ${context.rowKey}` : context.rowPosition ? `第 ${context.rowPosition} 行（未筛选）` : '';
+    const record = context.rowKey ? `记录 ${context.rowKey}` : context.rowPosition ? `原表第 ${context.rowPosition} 行` : '';
     const label = [labels[context.type], context.column?.label, context.filter?.label, value, record];
-    if (context.type === 'custom') label.push(...active.map(select => select.value));
+    if (context.type === 'custom') label.push(...Object.values(filters));
     select({ workbench: data.id, filters, ...context, value }, label.filter(Boolean).join(' · '), highlight);
   }
 
@@ -146,6 +151,15 @@ export function mountDraft(data, onChange) {
     }
     if (!content.contains(event.target) || event.key === 'Tab') return;
     if (event.target.matches('select, input')) event.preventDefault();
+    if (mode === 'element' && event.target.matches('input[type=radio]') && ['ArrowUp', 'ArrowDown'].includes(event.key)) {
+      const row = event.target.closest('tr');
+      const next = event.key === 'ArrowDown' ? row.nextElementSibling : row.previousElementSibling;
+      const radio = next?.querySelector('input[type=radio]');
+      if (radio) {
+        radio.focus();
+        choose(target(radio));
+      }
+    }
     if (event.key === 'Enter' || event.key === ' ') {
       event.preventDefault();
       const candidate = target(event.target);

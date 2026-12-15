@@ -1,4 +1,5 @@
 import { snapdom } from '@zumer/snapdom';
+import { announce } from './notice.js';
 
 function bounds(content, start, end) {
   const box = content.getBoundingClientRect();
@@ -50,15 +51,14 @@ export function mountCrop(content, hint, select, onChange) {
 
     const custom = content.querySelector('#custom')?.getBoundingClientRect();
     if (custom && x < custom.right && x + width > custom.left && y < custom.bottom && y + height > custom.top) {
-      select();
-      hint.textContent = '自定义视图无法截图，请用「点选元素」标注整个视图。';
+      announce(hint, '自定义视图无法截图，原稿已保留。请用「点选元素」标注整个视图。', 'alert');
       return stop();
     }
 
     const current = drag;
     current.capturing = true;
     outline.hidden = true;
-    hint.textContent = '正在生成预览…';
+    announce(hint, '正在生成预览…');
     try {
       const capture = await snapdom(content, {
         clip: { x: x + scrollX, y: y + scrollY, width, height },
@@ -68,9 +68,9 @@ export function mountCrop(content, hint, select, onChange) {
       if (drag !== current) return;
       const png = canvas.toDataURL('image/png').split(',')[1];
       select({ png }, `框选区域 · ${width} × ${height}`);
-      hint.textContent = '拖动可重新框选，按 Esc 退出标注。';
+      announce(hint, '拖动可重新框选，按 Esc 退出标注。');
     } catch {
-      if (drag === current) hint.textContent = '无法生成预览，请重新框选。';
+      if (drag === current) announce(hint, '无法生成预览，请重新框选。', 'alert');
     } finally {
       if (drag === current) stop();
     }

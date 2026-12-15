@@ -1,4 +1,5 @@
 import { mountDraft } from './draft.js';
+import { announce } from './notice.js';
 
 export function mountComposer(data) {
   const form = document.querySelector('#ask');
@@ -14,7 +15,7 @@ export function mountComposer(data) {
   if (url.searchParams.has('_codex')) {
     if (!target) {
       hint = expired;
-      status.textContent = hint;
+      announce(status, hint, 'alert');
     }
     url.searchParams.delete('_codex');
     history.replaceState(null, '', url);
@@ -30,7 +31,7 @@ export function mountComposer(data) {
   function refresh() {
     setBusy(false);
     manual.hidden = true;
-    status.textContent = hint;
+    announce(status, hint);
   }
 
   form.addEventListener('submit', event => {
@@ -45,28 +46,28 @@ export function mountComposer(data) {
     try {
       const message = await draft.prepareMessage();
       if (!send) return await copyMessage(message);
-      status.textContent = '正在发送…';
+      announce(status, '正在发送…');
       const response = await fetch(`/workbenches/${data.id}/send`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ handoff, message }),
       }).catch(() => null);
       if (response?.ok) {
         draft.clear();
-        status.textContent = 'Codex 已受理，请到原对话查看回复。';
+        announce(status, 'Codex 已受理，请到原对话查看回复。');
       } else if (response?.status === 410) {
         handoff = null;
         target.remove();
         copy.remove();
         submit.textContent = '复制问题';
         hint = expired;
-        status.textContent = hint;
+        announce(status, hint, 'alert');
       } else if (response?.status === 503) {
-        status.textContent = '无法启动 Codex 命令，问题未发送。请复制后粘贴到原对话。';
+        announce(status, '无法启动 Codex 命令，问题未发送。请复制后粘贴到原对话。', 'alert');
       } else {
-        status.textContent = '无法确认 Codex 是否受理。请先到原对话核对，再决定是否复制或重试。';
+        announce(status, '无法确认 Codex 是否受理。请先到原对话核对，再决定是否复制或重试。', 'alert');
       }
     } catch (error) {
-      status.textContent = error.message;
+      announce(status, error.message, 'alert');
     } finally {
       setBusy(false);
     }
@@ -76,9 +77,9 @@ export function mountComposer(data) {
     try {
       await navigator.clipboard.writeText(message);
       manual.hidden = true;
-      status.textContent = '已复制，请粘贴到目标对话。';
+      announce(status, '已复制，请粘贴到目标对话。');
     } catch {
-      status.textContent = '无法写入剪贴板，请手动复制下方内容并粘贴。';
+      announce(status, '无法写入剪贴板，请手动复制下方内容并粘贴。', 'alert');
       manual.value = message;
       manual.hidden = false;
       manual.focus();

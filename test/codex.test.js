@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { call, fixtureDirectory, startRunner, startSource, stop } from './helpers.js';
+import { call, fixtureDirectory, readSelection, startRunner, startSource, stop } from './helpers.js';
 import { openWorkbenchPage } from './workbench-page.js';
 
 const first = '019334db-e5ab-703c-a589-acde81231234';
@@ -116,8 +116,7 @@ test('Codex can retrieve a selection-only message and the page clears it on acce
   assert.equal(submit.disabled, true);
   const [command] = await commands();
   assert.deepEqual(command.slice(0, 4), ['queue', '--thread', first, '--message']);
-  const [, args] = command[4].match(/read_workbench_selection\((\{.+\})\)/);
-  const { structuredContent } = await call(codex, 'read_workbench_selection', JSON.parse(args));
+  const { structuredContent } = await readSelection(codex, command[4]);
   assert.equal(structuredContent.value, 'main');
   assert.deepEqual(structuredContent.filters, {});
 });
@@ -147,20 +146,23 @@ test('when queue fails, the draft remains editable and can be copied without ret
   document.querySelector('tbody tr:nth-child(2) td').click();
   submit.click();
   await t.waitFor(() => assert.match(status.textContent, /无法确认.*核对.*复制/), { timeout: 5000 });
+  assert.equal(status.getAttribute('role'), 'alert');
   assert.equal(question.value, '再看看发布分支');
   assert.equal(question.readOnly, false);
   assert.equal(submit.disabled, false);
   document.querySelector('#copy-question').click();
   await t.waitFor(() => assert.match(status.textContent, /手动复制.*粘贴/));
+  assert.equal(status.getAttribute('role'), 'alert');
   const manual = document.activeElement.value;
   assert.ok(manual.endsWith('再看看发布分支'));
   assert.match(document.querySelector('#selection').value, /release/);
   for (const message of [(await commands())[0][4], manual]) {
-    const [, args] = message.match(/read_workbench_selection\((\{.+\})\)/);
-    const snapshot = await call(codex, 'read_workbench_selection', JSON.parse(args));
+    const snapshot = await readSelection(codex, message);
     assert.equal(snapshot.structuredContent.value, 'release');
   }
   assert.equal((await commands()).length, 1);
+  question.dispatchEvent(new document.defaultView.Event('input'));
+  assert.equal(status.getAttribute('role'), 'status');
 });
 
 test('if a link expires while composing, the draft switches to copy and the original link stays unbound', async t => {

@@ -86,6 +86,11 @@ export function call(client, name, args) {
   return client.callTool({ name, arguments: args });
 }
 
+export function readSelection(client, message) {
+  const [, args] = message.match(/read_workbench_selection\((\{.+\})\)/);
+  return call(client, 'read_workbench_selection', JSON.parse(args));
+}
+
 export function actionTargets(page, pageUrl) {
   const forms = page.matchAll(/<form method="post" action="([^"]+)">/g);
   return Array.from(forms, ([, target]) => new URL(target, pageUrl));

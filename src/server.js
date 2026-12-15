@@ -72,28 +72,23 @@ export async function createRunner({ dataDir = '.workbench', sourcesFile, env = 
         return;
       }
 
-      if (request.method === 'POST' && pathname === '/selections') {
-        if (origin !== 'http://' + host) {
-          response.writeHead(403).end();
-          return;
-        }
-        const selection = JSON.parse(await text(request));
-        const reference = randomUUID();
-        selections.set(reference, selection);
-        setTimeout(() => selections.delete(reference), 10 * 60_000).unref();
-        response.writeHead(200, { 'content-type': 'text/plain' }).end(reference);
-        return;
-      }
-
       const sendMatch = pathname.match(/^\/workbenches\/([^/]+)\/send$/);
-      if (sendMatch && request.method === 'POST') {
+      if (request.method === 'POST' && (pathname === '/selections' || sendMatch)) {
         if (origin !== 'http://' + host) {
           response.writeHead(403).end();
           return;
         }
-        const status = await codex.send(sendMatch[1], JSON.parse(await text(request)))
-          .catch(error => error.code === 'ENOENT' || error.code === 'EACCES' ? 503 : 502);
-        response.writeHead(status).end();
+        const body = JSON.parse(await text(request));
+        if (sendMatch) {
+          const status = await codex.send(sendMatch[1], body)
+            .catch(error => error.code === 'ENOENT' || error.code === 'EACCES' ? 503 : 502);
+          response.writeHead(status).end();
+        } else {
+          const reference = randomUUID();
+          selections.set(reference, body);
+          setTimeout(() => selections.delete(reference), 10 * 60_000).unref();
+          response.writeHead(200, { 'content-type': 'text/plain' }).end(reference);
+        }
         return;
       }
 

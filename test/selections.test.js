@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { call, startRunner, startSource, stop } from './helpers.js';
+import { call, readSelection, startRunner, startSource, stop } from './helpers.js';
 import { openWorkbenchPage } from './workbench-page.js';
 
 async function openBuilds(t, changes = {}, search = '') {
@@ -29,9 +29,7 @@ async function openBuilds(t, changes = {}, search = '') {
     assert.equal(copy.disabled, false);
     copy.click();
     await t.waitFor(() => assert.ok(clipboard, find('#ask-status').textContent));
-    const [, args] = clipboard.match(/read_workbench_selection\((\{.+\})\)/);
-    const read = () => call(client, 'read_workbench_selection', JSON.parse(args));
-    return { clipboard, read };
+    return { clipboard, read: () => readSelection(client, clipboard) };
   }
   return { ...runner, ...page, records, find, copy, copySelection };
 }
@@ -48,7 +46,7 @@ test('annotation replaces the preview without following links or opening control
   pick.click();
   find('tbody button').click();
   assert.equal(find('[data-annotation-selected]'), find('tbody tr'));
-  assert.match(find('#selection').value, /整行.*第 2 行/);
+  assert.match(find('#selection').value, /整行.*原表第 2 行/);
   const row = await (await copySelection()).read();
   assert.deepEqual(row.structuredContent.cells, [
     { label: '构建页', path: '/url', value: 'https://example.test/43' },
@@ -85,6 +83,44 @@ test('annotation replaces the preview without following links or opening control
   find('#clear-selection').click();
   assert.equal(note.value, '  还需要多久？  ');
   assert.equal(find('[data-annotation-selected]'), null);
+});
+
+test('an unsubmitted filter changes the visible control but not the filters applied to the table', async t => {
+  const { document, find, copySelection } = await openBuilds(t, {}, '?branch=main');
+  const filter = find('select');
+  filter.value = 'release';
+  filter.dispatchEvent(new document.defaultView.Event('change'));
+  find('#annotate-element').click();
+  find('tbody td').click();
+  const cell = await (await copySelection()).read();
+  assert.equal(cell.structuredContent.value, 'main');
+  assert.deepEqual(cell.structuredContent.filters, { branch: 'main' });
+
+  filter.click();
+  const control = await (await copySelection()).read();
+  assert.equal(control.structuredContent.value, 'release');
+  assert.deepEqual(control.structuredContent.filters, { branch: 'main' });
+});
+
+test('arrow keys annotate other rows in a mixed table without changing its selected record', async t => {
+  const custom = { html: '<p>图表</p>', js: 'void 0' };
+  const { document, find, copySelection } = await openBuilds(t, { custom });
+  const [first, second] = document.querySelectorAll('tbody input');
+  first.click();
+  find('#annotate-element').click();
+  first.focus();
+  const press = key => document.activeElement.dispatchEvent(
+    new document.defaultView.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }),
+  );
+  assert.equal(press('ArrowDown'), false);
+  assert.equal(document.activeElement, second);
+  assert.match(find('#selection').value, /整行.*43/);
+  const { read } = await copySelection();
+  assert.equal((await read()).structuredContent.rowKey, '43');
+  assert.equal(first.checked, true);
+  assert.equal(press('ArrowUp'), false);
+  assert.equal(document.activeElement, first);
+  assert.match(find('#selection').value, /整行.*42/);
 });
 
 test('custom views keep the annotated record and filters when the live selection changes', async t => {
@@ -176,17 +212,29 @@ test('a reverse drag clips to the workbench and shares the exact preview PNG thr
 
 test('a crop touching an isolated view asks for point selection instead of sharing missing pixels', async t => {
   const custom = { html: '<p>图表</p>', js: 'void 0' };
-  const { document, find, copy, custom: chart } = await openBuilds(t, { custom });
+  const { document, find, copy, copySelection, custom: chart } = await openBuilds(t, { custom });
   await t.waitFor(() => assert.ok(chart.querySelector('p')));
   find('#custom').getBoundingClientRect = () => new document.defaultView.DOMRect(90, 30, 150, 100);
   find('#annotate-region').click();
   drag(document, [50, 35], [95, 80]);
   assert.match(find('#annotation-hint').textContent, /自定义视图.*点选/);
+  assert.equal(find('#annotation-hint').getAttribute('role'), 'alert');
   assert.equal(copy.disabled, true);
   assert.equal(find('#crop-preview').hidden, true);
   find('#annotate-element').click();
+  assert.equal(find('#annotation-hint').getAttribute('role'), 'status');
   find('#custom').click();
   assert.equal(copy.disabled, false);
+
+  find('#question').value = '图中哪条记录最慢？';
+  find('#question').dispatchEvent(new document.defaultView.Event('input'));
+  find('#annotate-region').click();
+  drag(document, [50, 35], [95, 80]);
+  assert.match(find('#selection').value, /自定义视图/);
+  assert.match(find('#annotation-hint').textContent, /保留/);
+  const { clipboard, read } = await copySelection();
+  assert.ok(clipboard.endsWith('图中哪条记录最慢？'));
+  assert.equal((await read()).structuredContent.type, 'custom');
 });
 
 test('selection references work for ten minutes on the original runner only', async t => {
@@ -198,8 +246,8 @@ test('selection references work for ten minutes on the original runner only', as
   document.defaultView.navigator.clipboard = { async writeText(text) { resolve(text); } };
   t.mock.timers.enable({ apis: ['setTimeout'] });
   copy.click();
-  const [, args] = (await promise).match(/read_workbench_selection\((\{.+\})\)/);
-  const read = host => call(host, 'read_workbench_selection', JSON.parse(args));
+  const clipboard = await promise;
+  const read = host => readSelection(host, clipboard);
   const missing = await read(fresh.client);
   assert.equal(missing.isError, true);
   t.mock.timers.tick(599_999);
@@ -234,8 +282,7 @@ test('a stopped runner keeps the selection and note for retry without copying an
   const restarted = await startRunner(t, { dataDir, port });
   copy.click();
   await t.waitFor(() => assert.ok(clipboard?.endsWith('为什么？')));
-  const [, args] = clipboard.match(/read_workbench_selection\((\{.+\})\)/);
-  const result = await call(restarted.client, 'read_workbench_selection', JSON.parse(args));
+  const result = await readSelection(restarted.client, clipboard);
   assert.equal(result.structuredContent.value, 'main');
 });
 
