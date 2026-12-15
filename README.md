@@ -2,7 +2,7 @@
 
 [Read in Simplified Chinese](README.zh-CN.md)
 
-MCP2bench turns MCP tools into local workbenches you can open and use in a browser. Describe a workflow to an agent, preview a table with live data, and save it at a reusable address. Keep the runner online to read current data and run row actions. Workbenches that use a GitHub Copilot connection also need the original Copilot session online.
+MCP2bench turns MCP tools into local workbenches you can open and use in a browser. Describe a workflow to an agent, preview live data, and save a table, a custom view or both at a reusable address. Keep the runner online to read current data and run workbench actions. Workbenches that use a GitHub Copilot connection also need the original Copilot session online.
 
 ## Start the runner
 
@@ -87,6 +87,14 @@ Give your agent a task that uses the public docs source.
 > Build a workbench with MCP2bench that shows three OpenAI documentation results for MCP Streamable HTTP. Show the title and source link for each result. Preview the table, save it, and give me the address.
 
 The public docs connection requires no token. The tool is `search_openai_docs`, the results array is at `/hits`, and each title and URL are at `/hierarchy/lvl1` and `/url`.
+
+## Add a custom view or an input
+
+Start with built-in columns, filters and row actions. For a chart, a form or a different layout, ask the agent to call `get_workbench_design`. It returns [DESIGN.md](DESIGN.md), the shared CSS, a read-only `example` and an `actionExample` with a note form.
+
+1. Use a stable `rowKey`. Keep `columns` alongside `custom` or omit them for a full custom view. Use `bench.subscribe` to render filtered rows and `bench.select(key)` to select one.
+2. Choose an authorized action from `list_source_tools`. Bind fixed arguments in `args` and record fields in `rowArgs`. For a text field, declare `inputArgs: ["note"]` and call `bench.requestAction("add-note", { note: textarea.value })` using the action ID and field name from the example. The standalone page asks the user to review the target and arguments before submitting.
+3. For edits, start with `get_workbench`. Call `preview_workbench_draft` and then `save_workbench` with the original ID to keep the address. Open it in a browser to test the script.
 
 ## Build a GitHub release triage workbench
 
@@ -241,6 +249,8 @@ Reuse the same data directory, source configuration, and port after a restart. T
 
 ## Verification
 
-`npm test` checks preview, saving, filtering, row actions, and reopening after a restart through the public MCP and web interfaces. It also verifies text, element and crop delivery through the embedded workbench, including keeping the draft after a failed send.
+`npm test` checks preview, saving, filtering, shared selection, action validation and reopening after a restart through the public MCP and web interfaces. It also verifies text, element and crop delivery through the embedded workbench, including keeping the draft after a failed send.
+
+In a local Cursor workspace, ask the Agent to build a table, then add a custom view using `get_workbench_design`. Open the standalone URL, select a row from each view and filter it out. Check that both selections clear. Repeat with a full custom view. For a text action, cancel first and verify no change. Confirm once on an authorized test record and check the exact text at the source.
 
 Run `node --test test/openai-docs.live.js` to check the public OpenAI Docs MCP over the network. For desktop acceptance, open a saved workbench in a local Cursor workspace. In the same conversation, send text, a cell with a note, and a crop crossing cells or cutting through part of one. Confirm the agent identifies the exact field and can describe content visible in the preview. Check live data at the standalone URL. For GitHub write-back acceptance, use an authorized test repository and check the resulting issue on GitHub. Restart the runner and use the same workbench address to repeat the check on another build.

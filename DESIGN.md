@@ -6,7 +6,8 @@ the returned `example` and adapt it to fields from `preview_source_tool`.
 
 ## Layout and style
 
-- The runner supplies the title, filters and navigation. Put one short heading
+- The runner supplies the title, filters, navigation and a clear-selection
+  button for the current record. Put one short heading
   and the most useful comparison or next step at the top of the custom area.
 - Keep `columns` for a table with a companion view. Omit `columns` for a full
   custom view. Both layouts need a unique, stable `rowKey` such as `/id`.
@@ -39,3 +40,19 @@ Use `get_workbench({ id })` to edit an existing definition.
 `preview_workbench_draft` checks syntax and reads live data without running
 the script. Use `save_workbench` with the same ID to keep the address.
 Check interaction in the saved view.
+
+## Workbench actions
+
+Use the returned `actionExample` for a working note form. Adapt its
+`source`, `tool` and parameters to a writable entry from `list_source_tools`.
+Bind each tool argument once. Put constants in `args`, map fields from the
+selected record in `rowArgs`, and list user-supplied text names in
+`inputArgs`. Include all required arguments. Use `feedback` for ordered
+result rules or `resultUrlPath` for a link.
+
+For example, declare `inputArgs: ["note"]` and call
+`bench.requestAction("add-note", { note: textarea.value })` from a button.
+Disable it until a row is selected. Actions with inputs use the custom
+view. Other actions also have table buttons. A request opens a review
+in the standalone workbench. Only the user's confirmation submits it.
+If the receipt is unclear, check the source before retrying.

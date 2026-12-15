@@ -1,21 +1,63 @@
 import { mountCustomView } from './custom-view.js';
+import { reviewAction } from './records.js';
 
-const { custom, rows } = JSON.parse(document.querySelector('#view-data').textContent);
+const { id, custom, rows, actions, draft } = JSON.parse(document.querySelector('#view-data').textContent);
 const filters = Array.from(document.querySelectorAll('.filters select'));
 const body = document.querySelector('tbody');
 const clear = document.querySelector('#clear');
 const count = document.querySelector('#count');
-const view = mountCustomView(document.querySelector('#custom'), custom, { onSelect: select });
+const dialog = document.querySelector('dialog');
+const error = document.querySelector('#action-error');
+const form = dialog.querySelector('form');
+const view = mountCustomView(document.querySelector('#custom'), custom, { onSelect: select, onAction: requestAction });
 let visible;
-let selectedKey = null;
+let selectedKey = draft?.key ?? null;
+
+function requestAction(actionId, inputs) {
+  if (dialog.open) return;
+  const row = visible.find(row => row.key === selectedKey);
+  const action = actions.find(action => action.id === actionId);
+  let review;
+  try {
+    if (!row) throw new Error('请先选择记录。');
+    if (!action) throw new Error('工作台未声明此操作。');
+    review = reviewAction(action, row, inputs);
+  } catch (problem) {
+    error.textContent = problem.message;
+    error.hidden = false;
+    return;
+  }
+  error.hidden = true;
+  dialog.querySelector('h2').textContent = review.label;
+  const source = typeof review.source === 'string' ? review.source : JSON.stringify(review.source);
+  dialog.querySelector('p').textContent = `记录 ${review.key} · ${source} / ${review.tool}`;
+  const details = dialog.querySelector('dl');
+  details.replaceChildren();
+  for (const [name, value] of Object.entries({ ...review.args, ...inputs })) {
+    const term = document.createElement('dt');
+    const description = document.createElement('dd');
+    term.textContent = name;
+    description.textContent = typeof value === 'string' ? value : JSON.stringify(value);
+    details.append(term, description);
+  }
+  form.action = `/workbenches/${id}/actions/${review.id}?${new URLSearchParams({ row: review.key })}`;
+  form.elements.request.value = JSON.stringify({ review, inputs });
+  dialog.showModal();
+}
+
+dialog.querySelector('[type=button]').addEventListener('click', () => dialog.close());
+form.addEventListener('submit', () => {
+  form.querySelector('[type=submit]').disabled = true;
+});
 
 function select(key) {
-  if (key === selectedKey) return;
+  if (dialog.open || key === selectedKey) return;
   selectedKey = key;
   updateSelection();
 }
 
 function updateSelection() {
+  error.hidden = true;
   if (!visible.some(row => row.key === selectedKey)) selectedKey = null;
   clear.hidden = selectedKey === null;
   for (const { key, radio } of visible) {
@@ -56,3 +98,7 @@ for (const filter of filters) {
 }
 clear.addEventListener('click', () => select(null));
 filterRows();
+if (draft) {
+  history.replaceState(null, '', `/workbenches/${id}`);
+  requestAction(draft.id, draft.inputs);
+}

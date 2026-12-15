@@ -1,4 +1,5 @@
 import { createServer } from 'node:http';
+import { text } from 'node:stream/consumers';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { z } from 'zod';
@@ -84,11 +85,12 @@ export async function createRunner({ dataDir = '.workbench', sourcesFile, env = 
         const workbench = await store.get(id);
         const action = workbench?.actions?.find(({ id }) => id === actionId);
         if (action) {
-          const result = await runRowAction(workbench, action, searchParams.get('row'), sources)
+          const fields = new URLSearchParams(await text(request));
+          const result = await runRowAction(workbench, action, searchParams.get('row'), sources, fields.get('request'))
             .catch(error => ({ status: 'failed', message: error.message, reconnectUrl: error.reconnectUrl }));
           const status = {
             success: 200, feedback: 200, unconfirmed: 200,
-            'missing-row': 409, failed: 502, 'no-reply': 502, unknown: 502,
+            'missing-row': 409, changed: 409, failed: 502, 'no-reply': 502, unknown: 502,
           }[result.status];
           sendPage(response, status, actionPage(workbench, action, result));
           return;
@@ -99,7 +101,8 @@ export async function createRunner({ dataDir = '.workbench', sourcesFile, env = 
       if (request.method === 'GET' && match && identifier.safeParse(match[1]).success) {
         const workbench = await store.get(match[1]);
         if (workbench) {
-          sendPage(response, 200, await tablePage(await readTable(workbench, sources), searchParams));
+          const { rows } = await readTable(workbench, sources);
+          sendPage(response, 200, await tablePage({ ...workbench, rows }, searchParams));
           return;
         }
       }
@@ -244,7 +247,7 @@ function createWorkbenchMcp({ sources, store, baseUrl, crops }) {
     tool: z.string(),
     args: z.record(z.string(), z.unknown()).optional(),
   }, async inputs => ({ value: await sources.read(inputs) }));
-  registerTool(mcp, 'get_workbench_design', 'Read DESIGN.md, shared CSS and a working example. Prefer built-in configuration. Read this before adding custom views.', {}, async () => guide);
+  registerTool(mcp, 'get_workbench_design', 'Read DESIGN.md, shared CSS and examples for a chart and a confirmed action with text inputs. Prefer built-in configuration. Read this before adding custom views.', {}, async () => guide);
   registerTool(mcp, 'get_workbench', 'Read the complete saved definition to edit and preview it under the same id.', { id: identifier }, async ({ id }) => {
     const workbench = await store.get(id);
     if (!workbench) throw new Error(`No saved workbench with id "${id}".`);

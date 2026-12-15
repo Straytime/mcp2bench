@@ -1,11 +1,15 @@
 import { randomUUID } from 'node:crypto';
 import { mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { Script } from 'node:vm';
 import { transform } from 'esbuild';
 import { parseFragment } from 'parse5';
 import { z } from 'zod';
+import { readPointer, reviewAction } from './records.js';
 import { normalizeSavedSource, sourceLabel, sourceReference } from './sources.js';
+
+export { readPointer };
 
 export const identifier = z.string().regex(/^[a-z0-9][a-z0-9-]*$/).describe('Stable lowercase URL slug with digits and hyphens.');
 export const pointer = z.string().regex(/^(?:\/(?:[^~]|~[01])*)?$/)
@@ -33,6 +37,8 @@ const actionSchema = z.strictObject({
   args: z.record(z.string(), z.unknown()).optional().describe('Fixed tool arguments, such as a target repository.'),
   rowArgs: z.record(z.string(), pointer)
     .describe('Tool argument names mapped to JSON Pointers in the selected record.'),
+  inputArgs: z.array(z.string().min(1)).min(1).optional()
+    .describe('Text tool arguments supplied by the custom view through bench.requestAction.'),
   feedback: z.array(z.strictObject({
     when: equalityPredicate.describe('Match a field in the tool result to the specified value.'),
     message: z.string().trim().min(1).describe('Text shown on the result page when this rule matches.'),
@@ -88,16 +94,6 @@ export const workbenchSchema = z.strictObject({
     context.addIssue({ code: 'custom', path: ['actions'], message: 'Actions must have unique ids.' });
   }
 });
-
-export function readPointer(value, path) {
-  if (path === '') return value;
-  return path.slice(1).split('/').reduce((current, segment) => {
-    const key = segment.replaceAll('~1', '/').replaceAll('~0', '~');
-    return current !== null && typeof current === 'object' && Object.hasOwn(current, key)
-      ? current[key]
-      : undefined;
-  }, value);
-}
 
 function matches(value, { path, equals }) {
   return readPointer(value, path) === equals;
@@ -165,22 +161,38 @@ export async function previewWorkbench(workbench, sources) {
     }
   }
   for (const action of workbench.actions ?? []) {
-    const validateArgs = await sources.writeArgsValidator(action);
-    for (const { key, record } of table.rows) {
-      const validation = validateArgs(actionArgs(action, record));
+    const bound = new Set(Object.keys(action.args ?? {}));
+    for (const [field, names] of [['rowArgs', Object.keys(action.rowArgs)], ['inputArgs', action.inputArgs ?? []]]) {
+      for (const name of names) {
+        if (bound.has(name)) throw new Error(`Action "${action.label}" ${field}: "${name}" is already bound.`);
+        bound.add(name);
+      }
+    }
+    if (action.inputArgs && !workbench.custom) throw new Error(`Action "${action.label}" inputArgs require a custom view.`);
+    const validateArgs = await sources.writeArgsValidator(action, bound);
+    for (const row of table.rows) {
+      const validation = validateArgs(reviewAction(action, row).args);
       if (!validation.valid) {
-        throw new Error(`Action "${action.label}" has invalid arguments for row "${key}". ${validation.errorMessage}`);
+        throw new Error(`Action "${action.label}" has invalid arguments for row "${row.key}". ${validation.errorMessage}`);
       }
     }
   }
   return { ...table, rows: table.rows.map(({ key, cells, record }) => ({ key, cells, ...(workbench.custom && { record }) })) };
 }
 
-export async function runRowAction(workbench, action, rowKey, sources) {
+const actionRequest = z.strictObject({ review: z.unknown(), inputs: z.record(z.string(), z.string()) });
+
+export async function runRowAction(workbench, action, rowKey, sources, request = null) {
   const { rows } = await readTable(workbench, sources);
   const row = rows.find(({ key }) => key === rowKey);
   if (!row) return { status: 'missing-row' };
-  const args = actionArgs(action, row.record);
+  if (request === null && action.inputArgs) {
+    throw new Error('请在自定义视图填写内容并确认操作。');
+  }
+  const { review, inputs } = request === null ? {} : actionRequest.parse(JSON.parse(request));
+  const current = reviewAction(action, row, inputs);
+  if (request !== null && !isDeepStrictEqual(review, current)) return { status: 'changed' };
+  const args = { ...current.args, ...inputs };
   const result = await sources.write({ ...action, args });
   if (result.status === 'no-reply') return result;
   if (action.feedback) {
@@ -191,17 +203,6 @@ export async function runRowAction(workbench, action, rowKey, sources) {
   }
   const url = webUrl(readPointer(result.value, action.resultUrlPath));
   return url ? { status: 'success', url } : { status: 'unknown' };
-}
-
-function actionArgs(action, record) {
-  const fields = Object.entries(action.rowArgs).map(([argument, path]) => {
-    const value = readPointer(record, path);
-    if (value === undefined) {
-      throw new Error(`Action "${action.label}" needs a field at "${path}" for argument "${argument}".`);
-    }
-    return [argument, value];
-  });
-  return { ...action.args, ...Object.fromEntries(fields) };
 }
 
 export function webUrl(value) {

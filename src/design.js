@@ -31,4 +31,25 @@ bench.subscribe(({ rows, selectedKey }) => {
   },
 };
 
-export const guide = { design, css, example };
+const actionExample = {
+  ...example,
+  id: 'build-notes', title: '构建备注',
+  actions: [{
+    id: 'add-note', label: '添加备注', source: 'ci', tool: 'add_note',
+    args: { project: 'release' }, rowArgs: { build: '/id' }, inputArgs: ['note'],
+    feedback: [{ when: { path: '/saved', equals: true }, message: '备注已保存' }],
+  }],
+  custom: {
+    ...example.custom,
+    html: example.custom.html + '<p><label>备注 <textarea required></textarea></label></p><button class="primary" disabled>核对备注</button>',
+    js: example.custom.js + `
+const note = document.querySelector('textarea');
+const review = document.querySelector('.primary');
+bench.subscribe(({ selectedKey }) => { review.disabled = selectedKey === null; });
+review.onclick = () => {
+  if (note.reportValidity()) bench.requestAction('add-note', { note: note.value });
+};`,
+  },
+};
+
+export const guide = { design, css, example, actionExample };

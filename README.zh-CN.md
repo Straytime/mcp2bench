@@ -86,6 +86,14 @@ copilot --experimental --add-github-mcp-tool=list_issues \
 
 这个公开连接无需令牌。工具名是 `search_openai_docs`，结果数组在 `/hits`，标题和链接分别取 `/hierarchy/lvl1` 和 `/url`。[详细查阅台示例](docs/openai-docs-workbench.md)
 
+## 添加自定义视图或输入框
+
+优先用内置的列、筛选和行操作。需要图表、输入框或特殊布局时，让 Agent 调用 `get_workbench_design`，获取 [DESIGN.md](DESIGN.md)、共用样式、只读示例 `example` 和带备注表单的 `actionExample`。
+
+1. 设置稳定的 `rowKey`。保留 `columns` 就能在表格旁添加 `custom`，省略 `columns` 即可自定义整页主内容。用 `bench.subscribe` 展示筛选后的记录，用 `bench.select(key)` 选中记录。
+2. 从 `list_source_tools` 选择已授权的动作工具。固定参数放在 `args`，当前行的字段用 `rowArgs` 映射。按备注示例声明 `inputArgs: ["note"]` 后，按钮可调用 `bench.requestAction("add-note", { note: textarea.value })`。第一个参数是动作 ID。独立网页会展示目标和参数，用户确认后才提交。
+3. 修改已有工作台时，先用 `get_workbench` 取回定义。调用 `preview_workbench_draft` 预览，再用原 ID 调用 `save_workbench` 保存，地址保持不变。打开网页检查脚本交互。
+
 ## 搭建 GitHub 发布排查台
 
 创建有源仓库 Actions 读权限和目标仓库 Issues 写权限的 GitHub 令牌，将其放入启动运行器的环境变量 `GITHUB_MCP_TOKEN`。[GitHub 令牌设置](https://github.com/settings/personal-access-tokens)
@@ -239,6 +247,8 @@ copilot --experimental --add-github-mcp-tool=list_issues \
 
 ## 验收
 
-`npm test` 从公开的 MCP 和网页入口验证预览、保存、筛选、行操作和重启后重新打开，也验证内嵌工作台提交文字、元素和裁剪图，以及发送失败后的草稿保留。
+`npm test` 从公开的 MCP 和网页入口验证预览、保存、筛选、双向选择、动作参数校验和重启后重新打开，也验证内嵌工作台提交文字、元素和裁剪图，以及发送失败后的草稿保留。
+
+在 Cursor 本地工作区让 Agent 先搭表格，再用 `get_workbench_design` 添加自定义视图。打开独立网页，分别从表格和自定义视图选择记录，筛掉所选记录后检查两处是否都取消选择。省略表格后再验一次。对带文本的操作，先取消并确认没有写入，再对已授权的测试记录确认一次，到来源核对内容和次数。
 
 用 `node --test test/openai-docs.live.js` 联网验证公开的 OpenAI 文档 MCP。桌面验收使用 Cursor 的本地工作区，在同一个对话打开已保存的工作台，依次发送纯文字、带注释的单元格，以及跨单元格或只含部分单元格的裁剪图。核对 Agent 能定位到所选字段，并读出预览图中可见的内容。通过独立地址核对实时数据。GitHub 写回使用已授权的测试仓库，并在 GitHub 核对生成的 Issue。重启后从原地址换一条构建再次核对写回。

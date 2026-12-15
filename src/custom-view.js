@@ -1,6 +1,6 @@
 import framePage from './custom-frame.html';
 
-export function mountCustomView(container, custom, { onSelect }) {
+export function mountCustomView(container, custom, { onSelect, onAction }) {
   const frame = document.createElement('iframe');
   frame.title = '自定义视图';
   frame.setAttribute('sandbox', 'allow-scripts');
@@ -18,6 +18,7 @@ export function mountCustomView(container, custom, { onSelect }) {
     if (data.type === 'select' && (data.key === null || visible.some(row => row.key === data.key))) {
       onSelect(data.key);
     }
+    if (data.type === 'action') onAction(data.id, data.inputs);
   };
   const css = document.querySelector('#bench-style').textContent;
   frame.addEventListener('load', () => {

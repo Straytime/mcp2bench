@@ -18,7 +18,8 @@ export function homePage(workbenches) {
 
 let standalone;
 
-export async function tablePage({ id, title, columns, rows, actions = [], filters = [], custom }, searchParams) {
+export async function tablePage({ id, title, columns = [], rows, actions: allActions = [], filters = [], custom }, searchParams, draft) {
+  const actions = allActions.filter(action => !action.inputArgs);
   const controls = filters.map(({ id, label, path }) => {
     const selected = searchParams.get(id) ?? '';
     const values = new Set([selected, ...rows.map(({ record }) => readPointer(record, path))]);
@@ -42,13 +43,23 @@ export async function tablePage({ id, title, columns, rows, actions = [], filter
   const table = columns.length ? `<div class="table-scroll"><table><thead><tr>${selectionHeading}${headings}${actionHeading}</tr></thead><tbody>${body}</tbody></table></div>` : '';
   if (!custom) return page(title, form + table, true);
   const data = {
-    custom,
+    id, custom, actions: allActions, draft,
     rows: rows.map(({ key, record }) => ({
       key, record, filterValues: filters.map(({ path }) => readPointer(record, path)),
     })),
   };
   const script = await (standalone ??= browserScript('./standalone.js'));
-  return page(title, `${form}<div class="views">${table}<section id="custom"></section></div>
+  return page(title, `${form}<p id="action-error" role="alert" hidden></p>
+    <div class="views">${table}<section id="custom"></section></div>
+    <dialog aria-labelledby="review-title">
+      <h2 id="review-title"></h2>
+      <p class="muted"></p><dl></dl>
+      <form method="post">
+        <input type="hidden" name="request">
+        <button type="button" autofocus>取消</button>
+        <button type="submit" class="primary">确认提交</button>
+      </form>
+    </dialog>
     <script type="application/json" id="view-data">${JSON.stringify(data).replaceAll('<', '\\u003c')}</script>
     ${script}`, true);
 }
@@ -93,6 +104,9 @@ export function actionPage(workbench, action, result) {
     }
     case 'missing-row':
       content = '<p>这条记录已经不在当前工作台中。请返回工作台查看最新记录。</p>';
+      break;
+    case 'changed':
+      content = '<p>操作或目标记录已更改。请返回工作台重新核对。</p>';
       break;
     case 'failed':
       content = `<p>操作失败。请到源系统核对后再试。</p><p>${escapeHtml(result.message)}</p>`;
@@ -213,12 +227,18 @@ function page(title, body, showHome = false) {
   #custom [role=alert] { margin: 1rem; }
   table { width: 100%; border-collapse: collapse; }
   th, td { padding: .8rem 1rem; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+  @media (max-width: 32rem) { th, td { padding-inline: .5rem; } }
   th { background: #eef3f0; position: sticky; top: 0; white-space: nowrap; color: var(--muted); font-size: .875rem; }
   tr:has(input:checked) { background: var(--selected); }
   td input[type=radio] { width: 1rem; height: 1rem; cursor: pointer; }
   tr:last-child td { border-bottom: 0; }
   tbody a { overflow-wrap: anywhere; }
   .row-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+  dialog { width: min(32rem, 80vw); border: 1px solid var(--line); border-radius: var(--radius); color: inherit; overflow-wrap: anywhere; }
+  dialog::backdrop { background: #132e2959; }
+  dialog dt { color: var(--muted); font-size: .875rem; }
+  dialog dd { margin: 0 0 var(--space); white-space: pre-wrap; }
+  dialog form { display: flex; justify-content: end; gap: var(--space); }
 </style>
 </head>
 <body>

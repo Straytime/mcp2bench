@@ -23,6 +23,7 @@ window.addEventListener('message', event => {
       return () => listeners.delete(listener);
     },
     select(key) { port.postMessage({ type: 'select', key }); },
+    requestAction(id, inputs = {}) { port.postMessage({ type: 'action', id, inputs }); },
   };
   port.onmessage = event => {
     state = event.data;

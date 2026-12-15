@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { JSDOM, VirtualConsole } from 'jsdom';
+import { z } from 'zod';
 import { call, startRunner, startSource, stop } from './helpers.js';
 
 test('a host can discover the design guide, actual shared styles and a mixed workbench example', async t => {
@@ -18,6 +19,7 @@ test('a host can discover the design guide, actual shared styles and a mixed wor
 });
 
 async function builds(t) {
+  const writes = [];
   const records = [
     { id: 42, branch: 'main', seconds: 120 },
     { id: 43, branch: 'release', seconds: 60 },
@@ -26,11 +28,17 @@ async function builds(t) {
     mcp.registerTool('list_builds', { annotations: { readOnlyHint: true } }, () => ({
       content: [{ type: 'text', text: JSON.stringify(records) }],
     }));
+    mcp.registerTool('add_note', {
+      inputSchema: { project: z.string(), build: z.number(), note: z.string().min(1) },
+    }, args => {
+      writes.push(args);
+      return { content: [], structuredContent: { saved: true } };
+    });
   }, { token: 'private-credential' });
-  const sources = { ci: { url, headers: { Authorization: 'Bearer private-credential' } } };
+  const sources = { ci: { url, headers: { Authorization: 'Bearer private-credential' }, write: ['add_note'] } };
   const runner = await startRunner(t, { sources });
-  const { example, css } = (await call(runner.client, 'get_workbench_design', {})).structuredContent;
-  return { ...runner, sources, records, example, css };
+  const guide = (await call(runner.client, 'get_workbench_design', {})).structuredContent;
+  return { ...runner, sources, records, writes, ...guide };
 }
 
 test('a host can preview the mixed example and edit its full saved definition in place after restart', async t => {
@@ -104,7 +112,11 @@ async function openPage(t, client, workbench, search = '') {
   assert.equal(page.status, 200);
   const { window } = new JSDOM(await page.text(), {
     url, runScripts: 'dangerously', virtualConsole: new VirtualConsole(),
-    beforeParse(window) { window.MessageChannel = MessageChannel; },
+    beforeParse(window) {
+      window.MessageChannel = MessageChannel;
+      window.HTMLDialogElement.prototype.showModal = function () { this.open = true; };
+      window.HTMLDialogElement.prototype.close = function () { this.open = false; };
+    },
   });
   t.after(() => window.close());
   const { document } = window;
@@ -188,7 +200,81 @@ test('a runtime failure stays local and the table remains usable', async t => {
   const { client, example } = await builds(t);
   example.custom.js = 'throw new Error("Chart data unavailable");';
   const { document } = await openPage(t, client, example);
-  await until(() => document.querySelector('[role=alert]')?.textContent.includes('Chart data unavailable'));
+  await until(() => document.querySelector('#custom [role=alert]')?.textContent.includes('Chart data unavailable'));
   document.querySelector('[aria-label="选择 43"]').click();
   assert.equal(document.querySelector('tbody input:checked').value, '43');
+});
+
+test('the design guide action example confirms the selected row and text outside the custom view', async t => {
+  const { client, actionExample, writes } = await builds(t);
+  assert.ok(actionExample);
+  const { document, custom } = await openPage(t, client, actionExample);
+  assert.equal(document.querySelector('tbody form'), null);
+  await until(() => custom.querySelector('#chart button'));
+  custom.querySelector('#chart button').click();
+  await until(() => document.querySelector('tbody input:checked')?.value === '42');
+  custom.querySelector('textarea').value = 'review <run>\n& retry';
+  custom.querySelector('.primary').click();
+  await until(() => document.querySelector('dialog[open]'));
+  const dialog = document.querySelector('dialog');
+  for (const expected of ['ci', 'add_note', 'release', '42', 'review <run>\n& retry']) {
+    assert.ok(dialog.textContent.includes(expected), expected);
+  }
+  dialog.querySelector('[type=button]').click();
+  assert.equal(dialog.open, false);
+  assert.deepEqual(writes, []);
+
+  custom.querySelector('.primary').click();
+  await until(() => dialog.open);
+  const form = dialog.querySelector('form');
+  const response = await fetch(form.action, {
+    method: form.method,
+    headers: { Origin: document.location.origin },
+    body: new URLSearchParams(new document.defaultView.FormData(form)),
+  });
+  assert.match(await response.text(), /备注已保存/);
+  assert.deepEqual(writes, [{ project: 'release', build: 42, note: 'review <run>\n& retry' }]);
+});
+
+test('a full custom view cannot replace the selection or inputs during confirmation', async t => {
+  const { client, actionExample, writes } = await builds(t);
+  const { columns, ...workbench } = actionExample;
+  const { document, custom } = await openPage(t, client, workbench);
+  await until(() => custom.querySelector('#chart button'));
+  const { bench } = custom.defaultView;
+  bench.select('42');
+  bench.requestAction('add-note', { note: 'reviewed' });
+  bench.select('43');
+  bench.requestAction('add-note', { note: 'substitution' });
+  const dialog = document.querySelector('dialog');
+  await until(() => dialog.open);
+  assert.match(dialog.textContent, /42.*reviewed/s);
+  const form = dialog.querySelector('form');
+  assert.equal(new URL(form.action).searchParams.get('row'), '42');
+  assert.doesNotMatch(form.elements.request.value, /substitution/);
+  form.addEventListener('submit', event => event.preventDefault());
+  const submit = dialog.querySelector('[type=submit]');
+  submit.click();
+  assert.equal(submit.disabled, true);
+  assert.deepEqual(writes, []);
+});
+
+test('invalid requests for custom actions never reach confirmation', async t => {
+  const { client, actionExample, writes } = await builds(t);
+  const { document, custom } = await openPage(t, client, actionExample, '?branch=main');
+  await until(() => custom.querySelector('#chart button'));
+  const { bench } = custom.defaultView;
+  const error = () => document.querySelector('main > [role=alert]')?.textContent;
+  bench.select('43');
+  bench.requestAction('add-note', { note: 'filtered out' });
+  await until(() => error()?.includes('选择记录'));
+  bench.select('42');
+  bench.requestAction('other', { note: 'unavailable' });
+  await until(() => error()?.includes('未声明'));
+  bench.requestAction('add-note', { note: 'ignored', project: 'other' });
+  await until(() => error()?.includes('project'));
+  bench.requestAction('add-note', { note: 7 });
+  await until(() => error()?.includes('note'));
+  assert.equal(document.querySelector('dialog').open, false);
+  assert.deepEqual(writes, []);
 });
