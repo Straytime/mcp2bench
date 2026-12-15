@@ -1,5 +1,5 @@
 import { mountCustomView } from './custom-view.js';
-import { reviewAction } from './records.js';
+import { reviewAction, visibleRows } from './records.js';
 
 const { id, custom, rows, actions, draft } = JSON.parse(document.querySelector('#view-data').textContent);
 const filters = Array.from(document.querySelectorAll('.filters select'));
@@ -13,15 +13,15 @@ const view = mountCustomView(document.querySelector('#custom'), custom, { onSele
 let visible;
 let selectedKey = draft?.key ?? null;
 
-function requestAction(actionId, inputs) {
+function requestAction(actionId, inputs = {}) {
   if (dialog.open) return;
   const row = visible.find(row => row.key === selectedKey);
   const action = actions.find(action => action.id === actionId);
-  let review;
+  let review, args;
   try {
     if (!row) throw new Error('请先选择记录。');
     if (!action) throw new Error('工作台未声明此操作。');
-    review = reviewAction(action, row, inputs);
+    ({ review, args } = reviewAction(action, row, inputs));
   } catch (problem) {
     error.textContent = problem.message;
     error.hidden = false;
@@ -33,7 +33,7 @@ function requestAction(actionId, inputs) {
   dialog.querySelector('p').textContent = `记录 ${review.key} · ${source} / ${review.tool}`;
   const details = dialog.querySelector('dl');
   details.replaceChildren();
-  for (const [name, value] of Object.entries({ ...review.args, ...inputs })) {
+  for (const [name, value] of Object.entries(args)) {
     const term = document.createElement('dt');
     const description = document.createElement('dd');
     term.textContent = name;
@@ -67,7 +67,7 @@ function updateSelection() {
 }
 
 function filterRows() {
-  visible = rows.filter(row => filters.every(({ value }, index) => !value || value === row.filterValues[index]));
+  visible = visibleRows(rows, filters);
   count.textContent = `${visible.length} 条记录`;
   if (body) {
     body.replaceChildren(...visible.map(row => row.line));
@@ -85,6 +85,12 @@ if (body) {
     row.line = body.rows[index];
     row.radio = row.line.querySelector('input[type=radio]');
     row.radio.addEventListener('change', () => select(row.key));
+    for (const button of row.line.querySelectorAll('.row-actions button')) {
+      button.addEventListener('click', () => {
+        select(row.key);
+        requestAction(button.value);
+      });
+    }
   });
 }
 for (const filter of filters) {

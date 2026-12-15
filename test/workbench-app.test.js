@@ -63,21 +63,21 @@ test('the MCP App opens an existing workbench with current rows and their stable
     const { document } = host;
     const chart = host.custom;
     const status = document.querySelector('#status');
-    await waitFor(() => chart.querySelectorAll('button').length === 3, status);
+    await t.waitFor(() => assert.equal(chart.querySelectorAll('button').length, 3, status.textContent));
     assert.ok(chart.head.textContent.includes(css));
     assert.ok(document.head.textContent.includes(css));
     document.querySelector('[aria-label="选择 build-a"]').click();
-    await waitFor(() => chart.querySelector('[aria-pressed=true]')?.textContent === 'main · 60 秒', status);
+    await t.waitFor(() => assert.equal(chart.querySelector('[aria-pressed=true]')?.textContent, 'main · 60 秒 · 已选中', status.textContent));
     chart.querySelector('button').click();
-    await waitFor(() => document.querySelector('[aria-label="选择 build-b"]').checked, status);
+    await t.waitFor(() => assert.ok(document.querySelector('[aria-label="选择 build-b"]').checked, status.textContent));
     assert.equal(document.querySelector('#selection').value, 'build-b');
     host.type(document.querySelector('#question'), '这次发布怎么样？');
     document.querySelector('button[type=submit]').click();
-    await waitFor(() => host.messages.length, status);
+    await t.waitFor(() => assert.ok(host.messages.length, status.textContent));
     assert.equal(host.messages[0].method, 'ui/message');
     assert.match(host.messages[0].params.content[0].text, /^这次发布怎么样？.*"rowKey":"build-b"/s);
     host.filter(document.querySelector('select'), 'main');
-    await waitFor(() => chart.querySelectorAll('button').length === 1, status);
+    await t.waitFor(() => assert.equal(chart.querySelectorAll('button').length, 1, status.textContent));
     assert.equal(chart.querySelector('button').textContent, 'main · 60 秒');
     assert.equal(chart.querySelector('[aria-pressed=true]'), null);
     assert.equal(document.querySelector('tbody input:checked'), null);
@@ -100,7 +100,7 @@ test('the MCP App opens an existing workbench with current rows and their stable
     assert.equal(document.querySelector('#records').hidden, true);
     host.filter(document.querySelector('select'), 'main');
     const status = document.querySelector('#status');
-    await waitFor(() => host.custom.querySelector('output')?.value === 'build-a', status);
+    await t.waitFor(() => assert.equal(host.custom.querySelector('output')?.value, 'build-a', status.textContent));
     host.linkResult = { isError: true };
     document.querySelector('#standalone').click();
     await new Promise(setImmediate);
@@ -396,7 +396,7 @@ test('the MCP App opens an existing workbench with current rows and their stable
     assert.deepEqual(tools.find(tool => tool.name === 'stage_workbench_crop')._meta.ui.visibility, ['app']);
     annotate.click();
     host.drag(document.querySelector('tbody td'), [70, 64], [-5, 4]);
-    await waitFor(() => preview.getAttribute('src'), status);
+    await t.waitFor(() => assert.ok(preview.getAttribute('src'), status.textContent));
     assert.equal(preview.hidden, false);
     assert.deepEqual(host.cropSize, [60, 44]);
     const confirmed = preview.getAttribute('src');
@@ -409,7 +409,7 @@ test('the MCP App opens an existing workbench with current rows and their stable
     const stage = host.callTool;
     host.callTool = async () => ({ isError: true, content: [] });
     send.click();
-    await waitFor(() => status.textContent.includes('图片发送失败'), status);
+    await t.waitFor(() => assert.match(status.textContent, /图片发送失败/));
     assert.equal(preview.getAttribute('src'), confirmed);
     assert.equal(question.value, prompt);
     assert.deepEqual(host.messages, []);
@@ -417,7 +417,7 @@ test('the MCP App opens an existing workbench with current rows and their stable
     host.callTool = stage;
     host.messageResult = { isError: true };
     send.click();
-    await waitFor(() => status.textContent.includes('发送失败'), status);
+    await t.waitFor(() => assert.match(status.textContent, /发送失败/));
     assert.match(status.textContent, /文字和选区已保留/);
     assert.equal(preview.getAttribute('src'), confirmed);
     assert.equal(question.value, prompt);
@@ -425,7 +425,7 @@ test('the MCP App opens an existing workbench with current rows and their stable
 
     host.messageResult = {};
     send.click();
-    await waitFor(() => status.textContent.includes('已交给当前对话'), status);
+    await t.waitFor(() => assert.match(status.textContent, /已交给当前对话/));
     assert.equal(host.messages.length, 2);
     for (const { params } of host.messages) {
       const [{ text }] = params.content;
@@ -454,17 +454,17 @@ test('the MCP App opens an existing workbench with current rows and their stable
     assert.equal(preview.hidden, true);
 
     host.drag(target, [40, 50], [80, 100]);
-    await waitFor(() => !preview.hidden, status);
+    await t.waitFor(() => assert.equal(preview.hidden, false, status.textContent));
     document.querySelector('#clear-selection').click();
     assert.equal(annotate.getAttribute('aria-pressed'), 'true');
     assert.equal(preview.hidden, true);
     assert.equal(send.disabled, true);
 
     host.drag(target, [90, 110], [45, 73]);
-    await waitFor(() => !preview.hidden, status);
+    await t.waitFor(() => assert.equal(preview.hidden, false, status.textContent));
     assert.deepEqual(host.cropSize, [45, 37]);
     send.click();
-    await waitFor(() => status.textContent.includes('已交给当前对话'), status);
+    await t.waitFor(() => assert.match(status.textContent, /已交给当前对话/));
     assert.match(host.messages[0].params.content[0].text, /^我框选了工作台中的区域。/);
     assert.equal(host.toolCalls.length, 1);
     document.querySelector('#cancel-annotation').click();
@@ -635,10 +635,10 @@ test('the App hands the selected action to the standalone page only after a clic
   const { document } = host;
   const status = document.querySelector('#status');
   const review = document.querySelector('#review-action');
-  await waitFor(() => host.custom.querySelector('button'), status);
+  await t.waitFor(() => assert.ok(host.custom.querySelector('button'), status.textContent));
   document.querySelector('[aria-label="选择 build-b"]').click();
   host.custom.querySelector('button').click();
-  await waitFor(() => !review.hidden, status);
+  await t.waitFor(() => assert.equal(review.hidden, false, status.textContent));
   assert.match(review.textContent, /审核构建.*build-b/);
   assert.deepEqual(host.toolCalls, []);
   assert.deepEqual(host.messages, []);
@@ -646,9 +646,9 @@ test('the App hands the selected action to the standalone page only after a clic
   assert.equal(review.hidden, true);
   host.custom.querySelector('textarea').value = 'review-draft';
   host.custom.querySelector('button').click();
-  await waitFor(() => !review.hidden, status);
+  await t.waitFor(() => assert.equal(review.hidden, false, status.textContent));
   review.click();
-  await waitFor(() => host.messages.length, status);
+  await t.waitFor(() => assert.ok(host.messages.length, status.textContent));
   assert.deepEqual(tools.find(tool => tool.name === 'stage_workbench_draft')._meta.ui.visibility, ['app']);
   assert.equal(host.messages[0].method, 'ui/open-link');
   const target = host.messages[0].params.url;
@@ -666,14 +666,6 @@ test('the App hands the selected action to the standalone page only after a clic
 function elementReference(message) {
   const text = message.params.content[0].text;
   return JSON.parse(text.slice(text.indexOf('工作台选区（元素引用）：') + '工作台选区（元素引用）：'.length));
-}
-
-async function waitFor(ready, status) {
-  for (let attempt = 0; attempt < 75; attempt++) {
-    if (ready()) return;
-    await new Promise(resolve => setTimeout(resolve, 20));
-  }
-  assert.fail(status.textContent);
 }
 
 async function openView(t, html, toolResult, hostCapabilities = {}, { capturePreview = false } = {}) {

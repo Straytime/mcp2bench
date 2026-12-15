@@ -131,10 +131,22 @@ export async function readTable(workbench, sources) {
   return { id, title, columns, rows, ...(custom && { custom }), ...(filters?.length && { filters }), ...(actions?.length && { actions }) };
 }
 
+function checkControlTags(node) {
+  const { tagName, sourceCodeLocation } = node;
+  if (['button', 'label', 'select', 'textarea', 'form'].includes(tagName) && !sourceCodeLocation.endTag) {
+    throw new Error(`custom.html:${sourceCodeLocation.startLine} Missing </${tagName}>.`);
+  }
+  for (const child of node.childNodes ?? []) checkControlTags(child);
+}
+
 async function validateCustom({ html, css, js }) {
-  parseFragment(html, { onParseError({ startLine, code }) {
-    throw new Error(`custom.html:${startLine} ${code}`);
-  } });
+  const fragment = parseFragment(html, {
+    sourceCodeLocationInfo: true,
+    onParseError({ startLine, code }) {
+      throw new Error(`custom.html:${startLine} ${code}`);
+    },
+  });
+  checkControlTags(fragment);
   if (css) {
     const { warnings } = await transform(css, { loader: 'css', sourcefile: 'custom.css' });
     const problem = warnings.find(({ id }) => id === 'css-syntax-error');
@@ -170,10 +182,11 @@ export async function previewWorkbench(workbench, sources) {
     }
     if (action.inputArgs && !workbench.custom) throw new Error(`Action "${action.label}" inputArgs require a custom view.`);
     const validateArgs = await sources.writeArgsValidator(action, bound);
-    for (const row of table.rows) {
-      const validation = validateArgs(reviewAction(action, row).args);
+    for (const row of table.rows.length ? table.rows : [null]) {
+      const validation = validateArgs(row ? reviewAction(action, row).args : action.args ?? {});
       if (!validation.valid) {
-        throw new Error(`Action "${action.label}" has invalid arguments for row "${row.key}". ${validation.errorMessage}`);
+        const location = row ? ` for row "${row.key}"` : '';
+        throw new Error(`Action "${action.label}" has invalid arguments${location}. ${validation.errorMessage}`);
       }
     }
   }
@@ -186,14 +199,13 @@ export async function runRowAction(workbench, action, rowKey, sources, request =
   const { rows } = await readTable(workbench, sources);
   const row = rows.find(({ key }) => key === rowKey);
   if (!row) return { status: 'missing-row' };
-  if (request === null && action.inputArgs) {
-    throw new Error('请在自定义视图填写内容并确认操作。');
+  if (request === null && workbench.custom) {
+    throw new Error('请先在工作台核对并确认操作。');
   }
   const { review, inputs } = request === null ? {} : actionRequest.parse(JSON.parse(request));
   const current = reviewAction(action, row, inputs);
-  if (request !== null && !isDeepStrictEqual(review, current)) return { status: 'changed' };
-  const args = { ...current.args, ...inputs };
-  const result = await sources.write({ ...action, args });
+  if (request !== null && !isDeepStrictEqual(review, current.review)) return { status: 'changed' };
+  const result = await sources.write({ ...action, args: current.args });
   if (result.status === 'no-reply') return result;
   if (action.feedback) {
     const rule = action.feedback.find(({ when }) => matches(result.value, when));

@@ -29,7 +29,7 @@ async function builds(t) {
       content: [{ type: 'text', text: JSON.stringify(records) }],
     }));
     mcp.registerTool('add_note', {
-      inputSchema: { project: z.string(), build: z.number(), note: z.string().min(1) },
+      inputSchema: { project: z.string(), build: z.number(), note: z.string().min(1).nullable() },
     }, args => {
       writes.push(args);
       return { content: [], structuredContent: { saved: true } };
@@ -65,6 +65,23 @@ test('a host can preview the mixed example and edit its full saved definition in
   assert.doesNotMatch(reopened, /private-credential/);
 });
 
+test('with no records, invalid fixed arguments cannot replace a saved workbench', async t => {
+  const { client, actionExample, records, writes } = await builds(t);
+  records.length = 0;
+  const saved = await call(client, 'save_workbench', { workbench: actionExample });
+  assert.equal(saved.isError, undefined, saved.content[0].text);
+  const draft = structuredClone(actionExample);
+  draft.actions[0].args.project = 123;
+  for (const tool of ['preview_workbench_draft', 'save_workbench']) {
+    const invalid = await call(client, tool, { workbench: draft });
+    assert.equal(invalid.isError, true);
+    assert.match(invalid.content[0].text, /project/);
+  }
+  const read = await call(client, 'get_workbench', { id: actionExample.id });
+  assert.deepEqual(read.structuredContent.workbench, actionExample);
+  assert.deepEqual(writes, []);
+});
+
 test('preview and save locate a script error without replacing or executing the saved view', async t => {
   const { client, example } = await builds(t);
   const workbench = { ...example, custom: { ...example.custom, js: 'throw new Error("browser only");' } };
@@ -91,6 +108,20 @@ test('the host can locate a broken markup fragment or stylesheet before saving',
   assert.deepEqual((await call(client, 'list_workbenches')).structuredContent.workbenches, []);
 });
 
+test('unclosed controls cannot swallow the next input, while option end tags remain optional', async t => {
+  const { client, example } = await builds(t);
+  example.custom.html += '<label>分支<select><option>main<option>release</select></label>';
+  const saved = await call(client, 'save_workbench', { workbench: example });
+  assert.equal(saved.isError, undefined, saved.content[0].text);
+  const draft = structuredClone(example);
+  draft.custom.html += '\n<button>开始</span><label>备注<textarea></textarea></label>';
+  const invalid = await call(client, 'save_workbench', { workbench: draft });
+  assert.equal(invalid.isError, true);
+  assert.match(invalid.content[0].text, /custom\.html:2.*button/);
+  const read = await call(client, 'get_workbench', { id: example.id });
+  assert.deepEqual(read.structuredContent.workbench, example);
+});
+
 test('a full custom draft needs no table columns and still requires stable record identity', async t => {
   const { client, example, records } = await builds(t);
   const { columns, ...workbench } = example;
@@ -111,14 +142,6 @@ async function openPage(t, client, workbench, search = '') {
   return openCustomPage(t, url);
 }
 
-async function until(check) {
-  for (let attempt = 0; attempt < 50; attempt++) {
-    if (check()) return;
-    await new Promise(resolve => setTimeout(resolve, 10));
-  }
-  assert.ok(check());
-}
-
 test('the full-page script receives filtered data with shared styles and no table or runner credentials', async t => {
   const { client, example, records, css } = await builds(t);
   const { columns, ...workbench } = example;
@@ -126,7 +149,7 @@ test('the full-page script receives filtered data with shared styles and no tabl
   workbench.custom.js += '\nconst tag = "</script>";';
   const search = '?branch=' + encodeURIComponent(records[0].branch);
   const { document, custom } = await openPage(t, client, workbench, search);
-  await until(() => custom.querySelector('button'));
+  await t.waitFor(() => assert.ok(custom.querySelector('button')));
   assert.equal(document.querySelector('table'), null);
   assert.equal(document.querySelector('h1').textContent, example.title);
   assert.equal(custom.querySelectorAll('button').length, 1);
@@ -147,50 +170,76 @@ test('the table and custom chart share live selection and filtering clears exact
     filter.value = value;
     filter.dispatchEvent(new document.defaultView.Event('change'));
   }
-  await until(() => custom.querySelectorAll('button').length === 2);
+  await t.waitFor(() => assert.equal(custom.querySelectorAll('button').length, 2));
   document.querySelector('[aria-label="选择 42"]').click();
-  await until(() => selectedBar() === 'main · 120 秒');
+  await t.waitFor(() => assert.equal(selectedBar(), 'main · 120 秒 · 已选中'));
   custom.querySelectorAll('button')[1].click();
-  await until(() => picked() === '43' && selectedBar() === 'release · 60 秒');
+  await t.waitFor(() => assert.equal(selectedBar(), 'release · 60 秒 · 已选中'));
+  assert.equal(picked(), '43');
   change('release');
-  await until(() => custom.querySelectorAll('button').length === 1);
+  await t.waitFor(() => assert.equal(custom.querySelectorAll('button').length, 1));
   assert.equal(picked(), '43');
   assert.equal(document.querySelectorAll('tbody tr').length, 1);
   assert.equal(document.querySelector('tbody td:nth-child(2)').textContent, 'release');
   change('main');
-  await until(() => custom.querySelector('button').textContent === 'main · 120 秒');
+  await t.waitFor(() => assert.equal(custom.querySelector('button').textContent, 'main · 120 秒'));
   assert.equal(selectedBar(), undefined);
   assert.equal(picked(), undefined);
   assert.equal(document.location.search, '?branch=main');
   change('');
-  await until(() => custom.querySelectorAll('button').length === 2);
+  await t.waitFor(() => assert.equal(custom.querySelectorAll('button').length, 2));
   assert.equal(picked(), undefined);
   custom.querySelector('button').click();
-  await until(() => selectedBar() === 'main · 120 秒');
+  await t.waitFor(() => assert.equal(selectedBar(), 'main · 120 秒 · 已选中'));
   custom.querySelector('button').click();
-  await until(() => !picked());
+  await t.waitFor(() => assert.equal(picked(), undefined));
 });
 
 test('a runtime failure stays local and the table remains usable', async t => {
   const { client, example } = await builds(t);
   example.custom.js = 'throw new Error("Chart data unavailable");';
   const { document } = await openPage(t, client, example);
-  await until(() => document.querySelector('#custom [role=alert]')?.textContent.includes('Chart data unavailable'));
+  await t.waitFor(() => assert.match(document.querySelector('#custom [role=alert]')?.textContent, /Chart data unavailable/));
   document.querySelector('[aria-label="选择 43"]').click();
   assert.equal(document.querySelector('tbody input:checked').value, '43');
 });
 
-test('the design guide action example confirms the selected row and text outside the custom view', async t => {
+test('a mixed table button reviews its own row and fixed arguments before writing', async t => {
+  const { client, example, actionExample, writes } = await builds(t);
+  actionExample.custom = example.custom;
+  const [action] = actionExample.actions;
+  delete action.inputArgs;
+  action.args.note = 'Checked';
+  const { document } = await openPage(t, client, actionExample);
+  document.querySelector('[aria-label="选择 42"]').click();
+  document.querySelector('tbody tr:nth-child(2) button').click();
+  const dialog = document.querySelector('dialog[open]');
+  assert.ok(dialog);
+  assert.match(dialog.textContent, /添加备注.*43.*ci.*add_note.*Checked/s);
+  assert.equal(document.querySelector('tbody input:checked').value, '43');
+  const form = dialog.querySelector('form');
+  const headers = { Origin: document.location.origin };
+  const unreviewed = await fetch(form.action, { method: 'POST', headers });
+  assert.equal(unreviewed.ok, false);
+  assert.deepEqual(writes, []);
+  const result = await fetch(form.action, {
+    method: form.method, headers, body: new URLSearchParams(new document.defaultView.FormData(form)),
+  });
+  assert.match(await result.text(), /备注已保存/);
+  assert.deepEqual(writes, [{ project: 'release', build: 43, note: 'Checked' }]);
+});
+
+test('the example confirms the selected row and submits text to a nullable argument', async t => {
   const { client, actionExample, writes } = await builds(t);
   assert.ok(actionExample);
   const { document, custom } = await openPage(t, client, actionExample);
   assert.equal(document.querySelector('tbody form'), null);
-  await until(() => custom.querySelector('#chart button'));
+  await t.waitFor(() => assert.ok(custom.querySelector('#chart button')));
   custom.querySelector('#chart button').click();
-  await until(() => document.querySelector('tbody input:checked')?.value === '42');
+  await t.waitFor(() => assert.equal(document.querySelector('tbody input:checked')?.value, '42'));
   custom.querySelector('textarea').value = 'review <run>\n& retry';
   custom.querySelector('.primary').click();
-  await until(() => document.querySelector('dialog[open]'));
+  await t.waitFor(() => assert.ok(document.querySelector('dialog[open]')));
   const dialog = document.querySelector('dialog');
   for (const expected of ['ci', 'add_note', 'release', '42', 'review <run>\n& retry']) {
     assert.ok(dialog.textContent.includes(expected), expected);
@@ -200,7 +249,7 @@ test('the design guide action example confirms the selected row and text outside
   assert.deepEqual(writes, []);
 
   custom.querySelector('.primary').click();
-  await until(() => dialog.open);
+  await t.waitFor(() => assert.ok(dialog.open));
   const form = dialog.querySelector('form');
   const response = await fetch(form.action, {
     method: form.method,
@@ -215,14 +264,14 @@ test('a full custom view cannot replace the selection or inputs during confirmat
   const { client, actionExample, writes } = await builds(t);
   const { columns, ...workbench } = actionExample;
   const { document, custom } = await openPage(t, client, workbench);
-  await until(() => custom.querySelector('#chart button'));
+  await t.waitFor(() => assert.ok(custom.querySelector('#chart button')));
   const { bench } = custom.defaultView;
   bench.select('42');
   bench.requestAction('add-note', { note: 'reviewed' });
   bench.select('43');
   bench.requestAction('add-note', { note: 'substitution' });
   const dialog = document.querySelector('dialog');
-  await until(() => dialog.open);
+  await t.waitFor(() => assert.ok(dialog.open));
   assert.match(dialog.textContent, /42.*reviewed/s);
   const form = dialog.querySelector('form');
   assert.equal(new URL(form.action).searchParams.get('row'), '42');
@@ -237,19 +286,19 @@ test('a full custom view cannot replace the selection or inputs during confirmat
 test('invalid requests for custom actions never reach confirmation', async t => {
   const { client, actionExample, writes } = await builds(t);
   const { document, custom } = await openPage(t, client, actionExample, '?branch=main');
-  await until(() => custom.querySelector('#chart button'));
+  await t.waitFor(() => assert.ok(custom.querySelector('#chart button')));
   const { bench } = custom.defaultView;
   const error = () => document.querySelector('main > [role=alert]')?.textContent;
   bench.select('43');
   bench.requestAction('add-note', { note: 'filtered out' });
-  await until(() => error()?.includes('选择记录'));
+  await t.waitFor(() => assert.match(error(), /选择记录/));
   bench.select('42');
   bench.requestAction('other', { note: 'unavailable' });
-  await until(() => error()?.includes('未声明'));
+  await t.waitFor(() => assert.match(error(), /未声明/));
   bench.requestAction('add-note', { note: 'ignored', project: 'other' });
-  await until(() => error()?.includes('project'));
+  await t.waitFor(() => assert.match(error(), /project/));
   bench.requestAction('add-note', { note: 7 });
-  await until(() => error()?.includes('note'));
+  await t.waitFor(() => assert.match(error(), /note/));
   assert.equal(document.querySelector('dialog').open, false);
   assert.deepEqual(writes, []);
 });

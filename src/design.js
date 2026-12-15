@@ -18,9 +18,10 @@ bench.subscribe(({ rows, selectedKey }) => {
   const max = Math.max(1, ...rows.map(row => row.record.seconds));
   for (const { key, record } of rows) {
     const item = document.createElement('button');
-    item.textContent = record.branch + ' · ' + record.seconds + ' 秒';
-    item.setAttribute('aria-pressed', key === selectedKey);
-    item.onclick = () => bench.select(key === selectedKey ? null : key);
+    const selected = key === selectedKey;
+    item.textContent = record.branch + ' · ' + record.seconds + ' 秒' + (selected ? ' · 已选中' : '');
+    item.setAttribute('aria-pressed', selected);
+    item.onclick = () => bench.select(selected ? null : key);
     const bar = document.createElement('progress');
     bar.max = max;
     bar.value = record.seconds;

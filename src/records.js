@@ -8,6 +8,10 @@ export function readPointer(value, path) {
   }, value);
 }
 
+export function visibleRows(rows, filters) {
+  return rows.filter(row => filters.every(({ value }, index) => !value || row.filterValues[index] === value));
+}
+
 export function reviewAction(action, { key, record }, inputs = {}) {
   if (Object.prototype.toString.call(inputs) !== '[object Object]') throw new Error('请提供文本参数。');
   for (const [name, value] of Object.entries(inputs)) {
@@ -15,7 +19,8 @@ export function reviewAction(action, { key, record }, inputs = {}) {
     if (typeof value !== 'string') throw new Error(`参数 "${name}" 必须是文本。`);
   }
   const { id, label, source, tool } = action;
-  return { id, label, source, tool, key, args: actionArgs(action, record) };
+  const review = { id, label, source, tool, key, args: actionArgs(action, record) };
+  return { review, args: { ...review.args, ...inputs } };
 }
 
 function actionArgs(action, record) {

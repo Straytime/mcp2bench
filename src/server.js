@@ -4,7 +4,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { z } from 'zod';
 import { guide } from './design.js';
-import { actionPage, homePage, messagePage, sourceConnectionPage, tablePage } from './pages.js';
+import { actionPage, homePage, messagePage, sourceConnectionPage, workbenchPage } from './pages.js';
 import { sourceConnectionPath, sourceConnectionRequest, sourceEndpoint } from './source-connections.js';
 import { createSources, sourceReference } from './sources.js';
 import { registerWorkbenchApp } from './workbench-app.js';
@@ -109,7 +109,7 @@ export async function createRunner({ dataDir = '.workbench', sourcesFile, env = 
         const workbench = await store.get(id);
         if (workbench) {
           const { rows } = await readTable(workbench, sources);
-          sendPage(response, 200, await tablePage({ ...workbench, rows }, searchParams, draft));
+          sendPage(response, 200, await workbenchPage({ ...workbench, rows }, searchParams, draft));
           if (draft) drafts.delete(reference);
           return;
         }

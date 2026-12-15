@@ -18,7 +18,7 @@ export function homePage(workbenches) {
 
 let standalone;
 
-export async function tablePage({ id, title, columns = [], rows, actions: allActions = [], filters = [], custom }, searchParams, draft) {
+export async function workbenchPage({ id, title, columns = [], rows, actions: allActions = [], filters = [], custom }, searchParams, draft) {
   const actions = allActions.filter(action => !action.inputArgs);
   const controls = filters.map(({ id, label, path }) => {
     const selected = searchParams.get(id) ?? '';
@@ -36,7 +36,7 @@ export async function tablePage({ id, title, columns = [], rows, actions: allAct
     ? visibleRows.map(({ key, cells }) => {
         const data = cells.map((value, index) => `<td>${cell(value, columns[index])}</td>`).join('');
         const radio = custom ? `<td><input type="radio" name="record" value="${escapeHtml(key)}" aria-label="选择 ${escapeHtml(key)}"></td>` : '';
-        return `<tr>${radio}${data}${actions.length ? actionCell(id, key, actions) : ''}</tr>`;
+        return `<tr>${radio}${data}${actions.length ? actionCell(id, key, actions, custom) : ''}</tr>`;
       }).join('')
     : `<tr><td colspan="${columnCount}">暂无记录</td></tr>`;
   const form = controls.length || custom ? filterForm(controls, custom) : '';
@@ -76,11 +76,12 @@ function filterForm(controls, custom) {
   return `<form method="get" class="filters">${fields}<button type="submit">筛选</button></form>`;
 }
 
-function actionCell(workbenchId, key, actions) {
+function actionCell(workbenchId, key, actions, custom) {
   const query = new URLSearchParams({ row: key });
-  const forms = actions.map(({ id, label }) =>
-    `<form method="post" action="/workbenches/${workbenchId}/actions/${id}?${query}"><button type="submit">${escapeHtml(label)}</button></form>`);
-  return `<td><div class="row-actions">${forms.join('')}</div></td>`;
+  const controls = actions.map(({ id, label }) => custom
+    ? `<button type="button" value="${id}">${escapeHtml(label)}</button>`
+    : `<form method="post" action="/workbenches/${workbenchId}/actions/${id}?${query}"><button type="submit">${escapeHtml(label)}</button></form>`);
+  return `<td><div class="row-actions">${controls.join('')}</div></td>`;
 }
 
 export function actionPage(workbench, action, result) {

@@ -2,6 +2,7 @@ import { App } from '@modelcontextprotocol/ext-apps';
 import { ErrorCode } from '@modelcontextprotocol/sdk/types.js';
 import { snapdom } from '@zumer/snapdom';
 import { mountCustomView } from './custom-view.js';
+import { visibleRows } from './records.js';
 
 const app = new App({ name: 'MCP2bench', version: '0.1.0' });
 const view = document.querySelector('#workbench');
@@ -92,7 +93,7 @@ app.ontoolresult = result => {
 };
 
 function renderRows() {
-  visible = table.rows.filter(row => filters.every(({ value }, index) => !value || row.filterValues[index] === value));
+  visible = visibleRows(table.rows, filters);
   body.replaceChildren();
   if (table.columns.length) renderTable();
   if (selected?.row && !visible.includes(selected.row)) selectDraft();
