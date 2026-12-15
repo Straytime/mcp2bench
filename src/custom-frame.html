@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; script-src-attr 'none'; img-src data:; form-action 'none'; base-uri 'none'">
+<style>body { padding: 1rem; overflow-wrap: anywhere; }</style>
+</head>
+<body>
+<script>
+window.addEventListener('message', event => {
+  if (event.source !== parent) return;
+  const [port] = event.ports;
+  const { custom, css } = event.data;
+  const report = message => port.postMessage({ type: 'error', message: String(message) });
+  window.addEventListener('error', event => report(event.message));
+  window.addEventListener('unhandledrejection', event => report(event.reason));
+  const listeners = new Set();
+  let state;
+  window.bench = {
+    subscribe(listener) {
+      listeners.add(listener);
+      if (state) listener(state);
+      return () => listeners.delete(listener);
+    },
+    select(key) { port.postMessage({ type: 'select', key }); },
+  };
+  port.onmessage = event => {
+    state = event.data;
+    for (const listener of listeners) listener(state);
+  };
+  const style = document.createElement('style');
+  style.textContent = css + '\n' + (custom.css ?? '');
+  document.head.append(style);
+  document.body.innerHTML = custom.html;
+  const script = document.createElement('script');
+  script.textContent = custom.js;
+  document.body.append(script);
+}, { once: true });
+</script>
+</body>
+</html>

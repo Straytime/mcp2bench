@@ -1,9 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
-import { fileURLToPath } from 'node:url';
 import { registerAppResource, registerAppTool, RESOURCE_MIME_TYPE } from '@modelcontextprotocol/ext-apps/server';
-import { build } from 'esbuild';
 import { z } from 'zod';
+import { browserScript } from './browser.js';
 import { identifier, readPointer, readTable, webUrl } from './workbenches.js';
 
 const uri = 'ui://mcp2bench/workbench.html';
@@ -66,13 +65,7 @@ export function registerWorkbenchApp(mcp, { sources, store, summary, crops }) {
 async function buildView() {
   const [html, script] = await Promise.all([
     readFile(new URL('./workbench-view.html', import.meta.url), 'utf8'),
-    build({
-      entryPoints: [fileURLToPath(new URL('./workbench-view.js', import.meta.url))],
-      bundle: true,
-      minify: true,
-      write: false,
-      target: 'es2022',
-    }),
+    browserScript('./workbench-view.js'),
   ]);
-  return html.replace('<!-- app script -->', () => `<script>${script.outputFiles[0].text.replace(/<\/script/gi, '<\\/script')}</script>`);
+  return html.replace('<!-- app script -->', () => script);
 }

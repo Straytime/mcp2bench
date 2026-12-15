@@ -1,6 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import { mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { Script } from 'node:vm';
+import { transform } from 'esbuild';
+import { parseFragment } from 'parse5';
 import { z } from 'zod';
 import { normalizeSavedSource, sourceLabel, sourceReference } from './sources.js';
 
@@ -48,18 +51,29 @@ export const workbenchSchema = z.strictObject({
   queries: z.array(querySchema).min(1).optional()
     .describe('Read queries whose records are combined in one table, in declaration order. Use either query or queries.'),
   rowKey: pointer.optional().describe('Path to a stable string or number that is unique across all records.'),
+  custom: z.strictObject({
+    html: z.string().min(1),
+    css: z.string().optional(),
+    js: z.string().min(1),
+  }).optional().describe('Isolated browser view. See get_workbench_design for the API and styles. Requires rowKey.'),
   columns: z.array(z.strictObject({
     label: z.string().trim().min(1),
     path: pointer,
     type: z.enum(['text', 'link']).optional().describe('Text by default; link renders a web address.'),
-  })).min(1),
+  })).min(1).optional().describe('Built-in table, optionally alongside custom. Omit only for a full custom view.'),
   filters: z.array(z.strictObject({
     id: identifier.describe('Unique URL parameter name for this filter.'),
     label: z.string().trim().min(1),
     path: pointer.describe('Path to a string field on each record.'),
   })).optional().describe('Dropdown filters populated with the current records, such as repository or branch.'),
   actions: z.array(actionSchema).optional().describe('Row actions shown on the saved workbench. Requires a stable rowKey.'),
-}).superRefine(({ actions, filters, queries, query, rowKey }, context) => {
+}).superRefine(({ actions, columns, custom, filters, queries, query, rowKey }, context) => {
+  if (!columns && !custom) {
+    context.addIssue({ code: 'custom', path: ['columns'], message: 'Provide columns or a custom view.' });
+  }
+  if (custom && rowKey === undefined) {
+    context.addIssue({ code: 'custom', path: ['rowKey'], message: 'A custom view requires a stable rowKey.' });
+  }
   if (Boolean(query) === Boolean(queries)) {
     context.addIssue({ code: 'custom', path: ['queries'], message: 'Provide either query or queries.' });
   }
@@ -103,7 +117,7 @@ async function readRecords(query, sources) {
 }
 
 export async function readTable(workbench, sources) {
-  const { id, title, query, queries, rowKey, columns, filters } = workbench;
+  const { id, title, query, queries, rowKey, columns = [], filters, custom } = workbench;
   const records = (await Promise.all((queries ?? [query]).map(async item =>
     (await readRecords(item, sources)).map(record => ({ record, source: item.source }))))).flat();
   const keys = new Set();
@@ -118,10 +132,27 @@ export async function readTable(workbench, sources) {
     return { key, record, source, cells: columns.map(({ path }) => readPointer(record, path) ?? null) };
   });
   const actions = workbench.actions?.map(({ id, label }) => ({ id, label }));
-  return { id, title, columns, rows, ...(filters?.length && { filters }), ...(actions?.length && { actions }) };
+  return { id, title, columns, rows, ...(custom && { custom }), ...(filters?.length && { filters }), ...(actions?.length && { actions }) };
+}
+
+async function validateCustom({ html, css, js }) {
+  parseFragment(html, { onParseError({ startLine, code }) {
+    throw new Error(`custom.html:${startLine} ${code}`);
+  } });
+  if (css) {
+    const { warnings } = await transform(css, { loader: 'css', sourcefile: 'custom.css' });
+    const problem = warnings.find(({ id }) => id === 'css-syntax-error');
+    if (problem) throw new Error(`custom.css:${problem.location.line} ${problem.text}`);
+  }
+  try {
+    new Script(js, { filename: 'custom.js' });
+  } catch (error) {
+    throw new Error(`${error.stack.split('\n')[0]} ${error.message}`);
+  }
 }
 
 export async function previewWorkbench(workbench, sources) {
+  if (workbench.custom) await validateCustom(workbench.custom);
   const table = await readTable(workbench, sources);
   for (const column of table.columns) {
     if (table.rows.length && table.rows.every(row => readPointer(row.record, column.path) === undefined)) {
@@ -142,7 +173,7 @@ export async function previewWorkbench(workbench, sources) {
       }
     }
   }
-  return { ...table, rows: table.rows.map(({ key, cells }) => ({ key, cells })) };
+  return { ...table, rows: table.rows.map(({ key, cells, record }) => ({ key, cells, ...(workbench.custom && { record }) })) };
 }
 
 export async function runRowAction(workbench, action, rowKey, sources) {

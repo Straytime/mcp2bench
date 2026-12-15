@@ -2,6 +2,7 @@ import { createServer } from 'node:http';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { z } from 'zod';
+import { guide } from './design.js';
 import { actionPage, homePage, messagePage, sourceConnectionPage, tablePage } from './pages.js';
 import { sourceConnectionPath, sourceConnectionRequest, sourceEndpoint } from './source-connections.js';
 import { createSources, sourceReference } from './sources.js';
@@ -98,7 +99,7 @@ export async function createRunner({ dataDir = '.workbench', sourcesFile, env = 
       if (request.method === 'GET' && match && identifier.safeParse(match[1]).success) {
         const workbench = await store.get(match[1]);
         if (workbench) {
-          sendPage(response, 200, tablePage(await readTable(workbench, sources), searchParams));
+          sendPage(response, 200, await tablePage(await readTable(workbench, sources), searchParams));
           return;
         }
       }
@@ -226,7 +227,7 @@ function manualCredential(fields) {
 
 function createWorkbenchMcp({ sources, store, baseUrl, crops }) {
   const mcp = new McpServer({ name: 'mcp2bench', version: '0.1.0' }, {
-    instructions: 'To build a workbench, list external tools, preview a source read, map the returned records into columns, preview the draft, then save and share its web address. If a source needs a connection or tool permissions, share its local connection URL. Ask the user to return to the same task after connecting and reuse the same source reference. Ask the user to enable only verified read-only tools for queries when annotations are missing. Use writable tools only as row actions on saved workbenches.',
+    instructions: 'To build a workbench, list external tools, preview a source read and prefer built-in columns and filters. Use get_workbench_design before adding custom views. To edit, begin with get_workbench. Preview the draft, then save and share its web address. If a source needs a connection or tool permissions, share its local connection URL. Ask the user to return to the same task after connecting and reuse the same source reference. Ask the user to enable only verified read-only tools for queries when annotations are missing. Use writable tools only as row actions on saved workbenches.',
   });
   const summary = ({ id, title }) => ({ id, title, url: `${baseUrl}/workbenches/${id}` });
 
@@ -243,10 +244,16 @@ function createWorkbenchMcp({ sources, store, baseUrl, crops }) {
     tool: z.string(),
     args: z.record(z.string(), z.unknown()).optional(),
   }, async inputs => ({ value: await sources.read(inputs) }));
-  registerTool(mcp, 'preview_workbench_draft', 'Render a draft table from live read-only queries without saving it.', {
+  registerTool(mcp, 'get_workbench_design', 'Read DESIGN.md, shared CSS and a working example. Prefer built-in configuration. Read this before adding custom views.', {}, async () => guide);
+  registerTool(mcp, 'get_workbench', 'Read the complete saved definition to edit and preview it under the same id.', { id: identifier }, async ({ id }) => {
+    const workbench = await store.get(id);
+    if (!workbench) throw new Error(`No saved workbench with id "${id}".`);
+    return { workbench };
+  });
+  registerTool(mcp, 'preview_workbench_draft', 'Check a draft with live read-only queries without saving or executing custom code.', {
     workbench: workbenchSchema,
   }, async ({ workbench }) => previewWorkbench(workbench, sources));
-  registerTool(mcp, 'save_workbench', 'Validate a table with live reads, save it under its stable id, and return its web address.', {
+  registerTool(mcp, 'save_workbench', 'Validate a workbench with live reads, save it under its stable id, and return its web address.', {
     workbench: workbenchSchema,
   }, async ({ workbench }) => {
     await previewWorkbench(workbench, sources);
