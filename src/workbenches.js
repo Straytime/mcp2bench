@@ -59,6 +59,10 @@ const actionSchema = z.strictObject({
   message: 'Provide feedback rules or resultUrlPath.',
 });
 
+function hasDuplicateIds(items = []) {
+  return new Set(items.map(item => item.id)).size !== items.length;
+}
+
 export const workbenchSchema = z.strictObject({
   id: identifier,
   title: z.string().trim().min(1),
@@ -100,17 +104,17 @@ export const workbenchSchema = z.strictObject({
   if (reads && !custom) {
     context.addIssue({ code: 'custom', path: ['reads'], message: 'Reads require a custom view.' });
   }
-  if (reads && new Set(reads.map(read => read.id)).size !== reads.length) {
+  if (hasDuplicateIds(reads)) {
     context.addIssue({ code: 'custom', path: ['reads'], message: 'Reads must have unique ids.' });
   }
-  if (filters && new Set(filters.map(filter => filter.id)).size !== filters.length) {
+  if (hasDuplicateIds(filters)) {
     context.addIssue({ code: 'custom', path: ['filters'], message: 'Filters must have unique ids.' });
   }
   if (!actions?.length) return;
   if (rowKey === undefined) {
     context.addIssue({ code: 'custom', path: ['rowKey'], message: 'Actions require a stable rowKey.' });
   }
-  if (new Set(actions.map(action => action.id)).size !== actions.length) {
+  if (hasDuplicateIds(actions)) {
     context.addIssue({ code: 'custom', path: ['actions'], message: 'Actions must have unique ids.' });
   }
 });
@@ -215,6 +219,9 @@ export function runRead(workbench, { id, inputs }, sources) {
   const read = workbench?.reads?.find(read => read.id === id);
   if (!read) throw new Error('工作台未声明此读取。');
   validateInputs(read, inputs);
+  for (const name of read.inputArgs ?? []) {
+    if (!Object.hasOwn(inputs, name)) throw new Error(`缺少输入参数 "${name}"。`);
+  }
   return sources.read(read, inputs);
 }
 

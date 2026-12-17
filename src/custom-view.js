@@ -8,6 +8,9 @@ export function mountCustomView(container, custom, { onSelect, onAction, onQuote
   const error = document.createElement('p');
   error.setAttribute('role', 'alert');
   error.hidden = true;
+  const reconnect = document.createElement('a');
+  reconnect.textContent = '重新连接来源';
+  reconnect.target = '_blank';
   const { port1, port2 } = new MessageChannel();
   let visible = [];
   port1.onmessage = async ({ data, ports }) => {
@@ -22,13 +25,21 @@ export function mountCustomView(container, custom, { onSelect, onAction, onQuote
     if (data.type === 'action') onAction(data.id, data.inputs);
     if (data.type === 'read') {
       const [reply] = ports;
+      reconnect.remove();
       try {
         const response = await fetch(location.pathname + '/read', {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ id: data.id, inputs: data.inputs }),
         });
-        if (!response.ok) throw new Error(await response.text());
-        reply.postMessage({ value: await response.json() });
+        const result = await response.json();
+        if (!response.ok) {
+          if (result.reconnectUrl) {
+            reconnect.href = result.reconnectUrl;
+            frame.before(reconnect);
+          }
+          throw new Error(result.message);
+        }
+        reply.postMessage({ value: result });
       } catch (error) {
         reply.postMessage({ error: error.message });
       }

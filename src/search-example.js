@@ -5,7 +5,8 @@ export const searchExample = {
     { id: 'detail', source: 'openai-docs', tool: 'fetch_openai_doc', inputArgs: ['url', 'anchor'] },
   ],
   custom: {
-    html: `<div class="bar">
+    html: `<h2 id="heading">搜索文档</h2>
+<div class="bar">
   <input id="query" type="search" aria-label="搜索 OpenAI 文档" placeholder="输入关键词，例如 MCP Streamable HTTP">
   <button class="primary" id="search">搜索</button>
 </div>
@@ -24,15 +25,15 @@ export const searchExample = {
 </main>`,
     css: `.bar { display: flex; gap: var(--space); }
 input { flex: 1; min-width: 0; }
-main { display: grid; grid-template-columns: 1fr 2fr; gap: 1.5rem; }
-#results, article { min-width: 0; max-height: calc(100vh - 8rem); overflow: auto; }
+main { display: grid; grid-template-columns: 1fr 2fr; gap: calc(2 * var(--space)); }
+#results, article { min-width: 0; max-height: calc(100vh - 10rem); overflow: auto; }
 #results button { width: 100%; text-align: left; margin-bottom: var(--space); }
 small { display: block; font-weight: 400; }
 header { position: sticky; top: 0; background: var(--surface); padding-bottom: var(--space); align-items: start; }
-h2 { flex: 1; margin: 0; }
+#title { flex: 1; margin: 0; }
 #detail { margin-top: 1rem; white-space: pre-wrap; line-height: 1.7; }
 @media (max-width: 42rem) {
-  main { grid-template-columns: 1fr; gap: 1rem; }
+  main { grid-template-columns: 1fr; }
   #results:has([aria-pressed=true]) { max-height: 30vh; }
 }`,
     js: `const find = selector => document.querySelector(selector);
@@ -69,10 +70,11 @@ find('#search').onclick = async () => {
   if (!query) return;
   results.replaceChildren();
   article.hidden = true;
-  statusLine.textContent = '正在搜索「' + query + '」…';
+  find('#heading').textContent = '「' + query + '」的搜索结果';
+  statusLine.textContent = '正在搜索…';
   const data = await read('search', { query });
   if (!data) return;
-  statusLine.textContent = '「' + query + '」' + (data.hits.length ? '的搜索结果' : '无结果，请换个关键词。');
+  statusLine.textContent = data.hits.length ? '点选结果阅读原文。' : '无结果，请换个关键词。';
   for (const { hierarchy, url, anchor } of data.hits) {
     const title = [hierarchy.lvl1, hierarchy.lvl2].filter(Boolean).join(' · ') || url;
     const button = document.createElement('button');
@@ -100,7 +102,7 @@ async function openResult(button, context, anchor) {
   if (body === undefined) return;
   detail.textContent = body;
   article.scrollTop = 0;
-  statusLine.textContent = '「' + context.query + '」· 选中正文后，可引用到下方提问区。';
+  statusLine.textContent = '选中正文后，可引用到下方提问区。';
   quote.disabled = false;
   quote.onclick = () => {
     const selection = getSelection();

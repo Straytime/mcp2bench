@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
@@ -84,6 +85,16 @@ export async function startSource(t, registerTools, { token, apiKey, rejectCall 
 
 export function call(client, name, args) {
   return client.callTool({ name, arguments: args });
+}
+
+export async function copySelection(t, document, client) {
+  let clipboard;
+  document.defaultView.navigator.clipboard = { async writeText(text) { clipboard = text; } };
+  const copy = document.querySelector('#ask [type=submit]');
+  assert.equal(copy.disabled, false);
+  copy.click();
+  await t.waitFor(() => assert.ok(clipboard, document.querySelector('#ask-status').textContent));
+  return { clipboard, read: () => readSelection(client, clipboard) };
 }
 
 export function readSelection(client, message) {

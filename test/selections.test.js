@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { call, readSelection, startRunner, startSource, stop } from './helpers.js';
+import { call, copySelection, readSelection, startRunner, startSource, stop } from './helpers.js';
 import { openWorkbenchPage } from './workbench-page.js';
 
 async function openBuilds(t, changes = {}, search = '') {
@@ -23,15 +23,7 @@ async function openBuilds(t, changes = {}, search = '') {
   const { document } = page;
   const find = selector => document.querySelector(selector);
   const copy = find('#ask [type=submit]');
-  async function copySelection() {
-    let clipboard;
-    document.defaultView.navigator.clipboard = { async writeText(text) { clipboard = text; } };
-    assert.equal(copy.disabled, false);
-    copy.click();
-    await t.waitFor(() => assert.ok(clipboard, find('#ask-status').textContent));
-    return { clipboard, read: () => readSelection(client, clipboard) };
-  }
-  return { ...runner, ...page, records, find, copy, copySelection };
+  return { ...runner, ...page, records, find, copy, copySelection: () => copySelection(t, document, client) };
 }
 
 test('annotation replaces the preview without following links or opening controls and Esc restores browsing', async t => {

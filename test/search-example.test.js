@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { z } from 'zod';
-import { call, readSelection, startRunner, startSource } from './helpers.js';
+import { call, copySelection, startRunner, startSource } from './helpers.js';
 import { openWorkbenchPage } from './workbench-page.js';
 
 const chapter = {
@@ -47,6 +47,14 @@ async function openSearch(t) {
   return { find, calls, failures, custom, document, client };
 }
 
+test('the view must supply a declared argument even when the tool accepts it as optional', async t => {
+  const { custom, calls } = await openSearch(t);
+  const { bench } = custom.defaultView;
+  await assert.rejects(bench.read('detail', { url: page.url }), /anchor/);
+  assert.deepEqual(calls, []);
+  assert.equal(await bench.read('detail', { url: page.url, anchor: '' }), '# Structured Outputs');
+});
+
 test('the guide example waits for submission and opens the chosen section as text', async t => {
   const { find, calls } = await openSearch(t);
   find('input').value = 'MCP';
@@ -68,8 +76,6 @@ test('the guide example waits for submission and opens the chosen section as tex
 
 test('copying a selected passage keeps the submitted search even after typing another one', async t => {
   const { find, custom, document, client } = await openSearch(t);
-  let clipboard;
-  document.defaultView.navigator.clipboard = { async writeText(text) { clipboard = text; } };
   const input = find('input');
   input.value = 'MCP';
   input.dispatchEvent(new custom.defaultView.KeyboardEvent('keydown', { key: 'Enter' }));
@@ -83,9 +89,8 @@ test('copying a selected passage keeps the submitted search even after typing an
   const preview = document.querySelector('#selection');
   await t.waitFor(() => assert.match(preview.value, /Use <HTTP> to connect/));
   assert.match(preview.value, /MCP · Transport/);
-  document.querySelector('#ask [type=submit]').click();
-  await t.waitFor(() => assert.ok(clipboard));
-  assert.deepEqual((await readSelection(client, clipboard)).structuredContent, {
+  const { read } = await copySelection(t, document, client);
+  assert.deepEqual((await read()).structuredContent, {
     workbench: 'openai-docs-search', type: 'quote', text: 'Use <HTTP> to connect',
     title: 'MCP · Transport', url: chapter.url, query: 'MCP',
   });
@@ -96,19 +101,24 @@ test('changing results or searches clears old text and failed reads can be retri
   const submit = find('#search');
   const detail = find('#detail');
   const error = find('[role=alert]');
-  find('input').value = 'MCP';
+  assert.ok(find('h2').textContent);
+  find('input').value = 'MCP 工具';
   submit.click();
   await t.waitFor(() => assert.ok(find('#results button')));
   find('#results button').click();
   await t.waitFor(() => assert.equal(detail.textContent, body));
 
+  find('input').value = '未提交';
   failures.add('detail');
   const next = find('#results button:last-child');
   next.click();
   assert.equal(detail.textContent, '');
+  assert.match(find('h2').textContent, /MCP 工具/);
   await t.waitFor(() => assert.match(error.textContent, /重试.*稍后再试/));
+  assert.match(find('h2').textContent, /MCP 工具/);
   next.click();
   await t.waitFor(() => assert.equal(detail.textContent, '# Structured Outputs'));
+  assert.match(find('h2').textContent, /MCP 工具/);
   assert.equal(find('#title').textContent, 'Structured Outputs');
   assert.equal(calls.at(-1).url, page.url);
   assert.equal(error.textContent, '');
@@ -120,7 +130,8 @@ test('changing results or searches clears old text and failed reads can be retri
   assert.equal(detail.textContent, '');
   await t.waitFor(() => assert.match(error.textContent, /重试.*稍后再试/));
   submit.click();
-  await t.waitFor(() => assert.match(find('[role=status]').textContent, /empty.*无结果/));
+  await t.waitFor(() => assert.match(find('[role=status]').textContent, /无结果/));
+  assert.match(find('h2').textContent, /empty/);
   assert.equal(error.textContent, '');
   assert.equal(find('article').hidden, true);
 });

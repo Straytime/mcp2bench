@@ -85,7 +85,9 @@ export async function createRunner({ dataDir = '.workbench', sourcesFile, env = 
             const value = await runRead(workbench, body, sources);
             response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(value));
           } catch (error) {
-            response.writeHead(502, { 'content-type': 'text/plain; charset=utf-8' }).end(error.message);
+            response.writeHead(502, { 'content-type': 'application/json' }).end(JSON.stringify({
+              message: error.detail ?? error.message, reconnectUrl: error.reconnectUrl,
+            }));
           }
         } else if (post) {
           const status = await codex.send(post[1], body)
