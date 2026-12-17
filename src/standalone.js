@@ -3,10 +3,10 @@ import { mountCustomView } from './custom-view.js';
 import { reviewAction, visibleRows } from './records.js';
 
 const data = JSON.parse(document.querySelector('#view-data').textContent);
-mountComposer(data);
-if (data.custom) mountViews(data);
+const composer = mountComposer(data);
+if (data.custom) mountViews(data, composer.quote);
 
-function mountViews(data) {
+function mountViews(data, onQuote) {
   const { id, custom, rows, actions } = data;
   const filters = Array.from(document.querySelectorAll('.filters select'));
   const body = document.querySelector('tbody');
@@ -15,7 +15,9 @@ function mountViews(data) {
   const dialog = document.querySelector('dialog');
   const error = document.querySelector('#action-error');
   const form = dialog.querySelector('form');
-  const view = mountCustomView(document.querySelector('#custom'), custom, { onSelect: select, onAction: requestAction });
+  const view = mountCustomView(document.querySelector('#custom'), custom, {
+    onSelect: select, onAction: requestAction, onQuote,
+  });
   let visible;
   let selectedKey = null;
 
