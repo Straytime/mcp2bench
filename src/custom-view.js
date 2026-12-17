@@ -10,7 +10,7 @@ export function mountCustomView(container, custom, { onSelect, onAction }) {
   error.hidden = true;
   const { port1, port2 } = new MessageChannel();
   let visible = [];
-  port1.onmessage = ({ data }) => {
+  port1.onmessage = async ({ data, ports }) => {
     if (data.type === 'error') {
       error.textContent = '自定义视图出错。' + data.message;
       error.hidden = false;
@@ -19,6 +19,19 @@ export function mountCustomView(container, custom, { onSelect, onAction }) {
       onSelect(data.key);
     }
     if (data.type === 'action') onAction(data.id, data.inputs);
+    if (data.type === 'read') {
+      const [reply] = ports;
+      try {
+        const response = await fetch(location.pathname + '/read', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ id: data.id, inputs: data.inputs }),
+        });
+        if (!response.ok) throw new Error(await response.text());
+        reply.postMessage({ value: await response.json() });
+      } catch (error) {
+        reply.postMessage({ error: error.message });
+      }
+    }
   };
   const css = document.querySelector('#bench-style').textContent;
   frame.addEventListener('load', () => {

@@ -66,7 +66,7 @@ function mountViews(data) {
     error.hidden = true;
     data.current = visible.find(row => row.key === selectedKey);
     if (!data.current) selectedKey = null;
-    clear.hidden = selectedKey === null;
+    if (clear) clear.hidden = selectedKey === null;
     for (const { key, radio } of visible) {
       if (radio) radio.checked = key === selectedKey;
     }
@@ -75,7 +75,7 @@ function mountViews(data) {
 
   function filterRows() {
     visible = visibleRows(rows, filters);
-    count.textContent = `${visible.length} 条记录`;
+    if (count) count.textContent = `${visible.length} 条记录`;
     if (body) {
       body.replaceChildren(...visible.map(row => row.line));
       if (!visible.length) {
@@ -109,6 +109,6 @@ function mountViews(data) {
       filterRows();
     });
   }
-  clear.addEventListener('click', () => select(null));
+  clear?.addEventListener('click', () => select(null));
   filterRows();
 }

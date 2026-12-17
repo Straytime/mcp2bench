@@ -12,12 +12,16 @@ export function visibleRows(rows, filters) {
   return rows.filter(row => filters.every(({ value }, index) => !value || row.filterValues[index] === value));
 }
 
-export function reviewAction(action, { key, record }, inputs = {}) {
+export function validateInputs({ inputArgs }, inputs) {
   if (Object.prototype.toString.call(inputs) !== '[object Object]') throw new Error('请提供文本参数。');
   for (const [name, value] of Object.entries(inputs)) {
-    if (!action.inputArgs?.includes(name)) throw new Error(`未声明输入参数 "${name}"。`);
+    if (!inputArgs?.includes(name)) throw new Error(`未声明输入参数 "${name}"。`);
     if (typeof value !== 'string') throw new Error(`参数 "${name}" 必须是文本。`);
   }
+}
+
+export function reviewAction(action, { key, record }, inputs = {}) {
+  validateInputs(action, inputs);
   const { id, label, source, tool } = action;
   const review = { id, label, source, tool, key, args: actionArgs(action, record) };
   return { review, args: { ...review.args, ...inputs } };

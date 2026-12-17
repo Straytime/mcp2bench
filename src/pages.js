@@ -18,7 +18,7 @@ export function homePage(workbenches) {
 
 let standalone;
 
-export async function workbenchPage({ id, title, rowKey, columns = [], rows, actions: allActions = [], filters = [], custom }, searchParams, codexTarget) {
+export async function workbenchPage({ id, title, query, queries, rowKey, columns = [], rows, actions: allActions = [], filters = [], custom }, searchParams, codexTarget) {
   const actions = allActions.filter(action => !action.inputArgs);
   const controls = filters.map(({ id, label, path }) => {
     const selected = searchParams.get(id) ?? '';
@@ -39,7 +39,7 @@ export async function workbenchPage({ id, title, rowKey, columns = [], rows, act
         return `<tr>${radio}${data}${actions.length ? actionCell(id, key, actions, custom) : ''}</tr>`;
       }).join('')
     : `<tr><td colspan="${columnCount}">暂无记录</td></tr>`;
-  const form = controls.length || custom ? filterForm(controls, custom, codexTarget && searchParams.get('_codex')) : '';
+  const form = controls.length || (custom && (query || queries)) ? filterForm(controls, custom, codexTarget && searchParams.get('_codex')) : '';
   const table = columns.length ? `<div class="table-scroll"><table><thead><tr>${selectionHeading}${headings}${actionHeading}</tr></thead><tbody>${body}</tbody></table></div>` : '';
   const data = {
     id, columns, filters, custom, actions: custom ? allActions : undefined,

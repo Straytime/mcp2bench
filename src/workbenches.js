@@ -6,7 +6,7 @@ import { Script } from 'node:vm';
 import { transform } from 'esbuild';
 import { parseFragment } from 'parse5';
 import { z } from 'zod';
-import { readPointer, reviewAction } from './records.js';
+import { readPointer, reviewAction, validateInputs } from './records.js';
 import { normalizeSavedSource, sourceLabel, sourceReference } from './sources.js';
 
 export { readPointer };
@@ -27,6 +27,15 @@ const querySchema = z.strictObject({
     .describe('Literal fields added to each object record, for example a repository name omitted by the tool.'),
   where: equalityPredicate.optional()
     .describe('Keep records whose field exactly matches the specified value.'),
+});
+
+const readSchema = z.strictObject({
+  id: identifier,
+  source: sourceReference,
+  tool: z.string().min(1),
+  args: z.record(z.string(), z.unknown()).optional().describe('Fixed tool arguments.'),
+  inputArgs: z.array(z.string().min(1)).min(1).optional()
+    .describe('Text tool arguments supplied by the custom view through bench.read.'),
 });
 
 const actionSchema = z.strictObject({
@@ -56,12 +65,14 @@ export const workbenchSchema = z.strictObject({
   query: querySchema.optional().describe('A single read query. Use either query or queries.'),
   queries: z.array(querySchema).min(1).optional()
     .describe('Read queries whose records are combined in one table, in declaration order. Use either query or queries.'),
+  reads: z.array(readSchema).min(1).optional()
+    .describe('Named read-only calls for the custom view. Can be used without query, queries or rowKey.'),
   rowKey: pointer.optional().describe('Path to a stable string or number that is unique across all records.'),
   custom: z.strictObject({
     html: z.string().min(1),
     css: z.string().optional(),
     js: z.string().min(1),
-  }).optional().describe('Isolated browser view. See get_workbench_design for the API and styles. Requires rowKey.'),
+  }).optional().describe('Isolated browser view. See get_workbench_design for the API and styles. Requires rowKey with query or queries.'),
   columns: z.array(z.strictObject({
     label: z.string().trim().min(1),
     path: pointer,
@@ -73,15 +84,24 @@ export const workbenchSchema = z.strictObject({
     path: pointer.describe('Path to a string field on each record.'),
   })).optional().describe('Dropdown filters populated with the current records, such as repository or branch.'),
   actions: z.array(actionSchema).optional().describe('Row actions shown on the saved workbench. Requires a stable rowKey.'),
-}).superRefine(({ actions, columns, custom, filters, queries, query, rowKey }, context) => {
+}).superRefine(({ actions, columns, custom, filters, queries, query, reads, rowKey }, context) => {
   if (!columns && !custom) {
     context.addIssue({ code: 'custom', path: ['columns'], message: 'Provide columns or a custom view.' });
   }
-  if (custom && rowKey === undefined) {
+  if (custom && (query || queries) && rowKey === undefined) {
     context.addIssue({ code: 'custom', path: ['rowKey'], message: 'A custom view requires a stable rowKey.' });
   }
-  if (Boolean(query) === Boolean(queries)) {
-    context.addIssue({ code: 'custom', path: ['queries'], message: 'Provide either query or queries.' });
+  if (query && queries) {
+    context.addIssue({ code: 'custom', path: ['queries'], message: 'Provide only one of query or queries.' });
+  }
+  if (!query && !queries && (!reads || columns || filters?.length || actions?.length)) {
+    context.addIssue({ code: 'custom', path: ['queries'], message: 'Provide query or queries unless using only a custom view with reads.' });
+  }
+  if (reads && !custom) {
+    context.addIssue({ code: 'custom', path: ['reads'], message: 'Reads require a custom view.' });
+  }
+  if (reads && new Set(reads.map(read => read.id)).size !== reads.length) {
+    context.addIssue({ code: 'custom', path: ['reads'], message: 'Reads must have unique ids.' });
   }
   if (filters && new Set(filters.map(filter => filter.id)).size !== filters.length) {
     context.addIssue({ code: 'custom', path: ['filters'], message: 'Filters must have unique ids.' });
@@ -113,8 +133,8 @@ async function readRecords(query, sources) {
 }
 
 export async function readTable(workbench, sources) {
-  const { id, title, query, queries, rowKey, columns = [], filters, custom } = workbench;
-  const records = (await Promise.all((queries ?? [query]).map(async item =>
+  const { id, title, query, queries = query ? [query] : [], rowKey, columns = [], filters, custom } = workbench;
+  const records = (await Promise.all(queries.map(async item =>
     (await readRecords(item, sources)).map(record => ({ record, source: item.source }))))).flat();
   const keys = new Set();
   const rows = records.map(({ record, source }, index) => {
@@ -161,6 +181,11 @@ async function validateCustom({ html, css, js }) {
 
 export async function previewWorkbench(workbench, sources) {
   if (workbench.custom) await validateCustom(workbench.custom);
+  for (const read of workbench.reads ?? []) {
+    const validateArgs = await sources.previewArgsValidator('read', read);
+    const validation = validateArgs(read.args ?? {});
+    if (!validation.valid) throw new Error(`Read "${read.id}" has invalid arguments. ${validation.errorMessage}`);
+  }
   const table = await readTable(workbench, sources);
   for (const column of table.columns) {
     if (table.rows.length && table.rows.every(row => readPointer(row.record, column.path) === undefined)) {
@@ -173,15 +198,8 @@ export async function previewWorkbench(workbench, sources) {
     }
   }
   for (const action of workbench.actions ?? []) {
-    const bound = new Set(Object.keys(action.args ?? {}));
-    for (const [field, names] of [['rowArgs', Object.keys(action.rowArgs)], ['inputArgs', action.inputArgs ?? []]]) {
-      for (const name of names) {
-        if (bound.has(name)) throw new Error(`Action "${action.label}" ${field}: "${name}" is already bound.`);
-        bound.add(name);
-      }
-    }
     if (action.inputArgs && !workbench.custom) throw new Error(`Action "${action.label}" inputArgs require a custom view.`);
-    const validateArgs = await sources.writeArgsValidator(action, bound);
+    const validateArgs = await sources.previewArgsValidator('write', action);
     for (const row of table.rows.length ? table.rows : [null]) {
       const validation = validateArgs(row ? reviewAction(action, row).args : action.args ?? {});
       if (!validation.valid) {
@@ -191,6 +209,13 @@ export async function previewWorkbench(workbench, sources) {
     }
   }
   return { ...table, rows: table.rows.map(({ key, cells, record }) => ({ key, cells, ...(workbench.custom && { record }) })) };
+}
+
+export function runRead(workbench, { id, inputs }, sources) {
+  const read = workbench?.reads?.find(read => read.id === id);
+  if (!read) throw new Error('工作台未声明此读取。');
+  validateInputs(read, inputs);
+  return sources.read(read, inputs);
 }
 
 const actionRequest = z.strictObject({ review: z.unknown(), inputs: z.record(z.string(), z.string()) });

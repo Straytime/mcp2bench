@@ -284,20 +284,34 @@ export async function createSources(sourcesFile, env, dataDir, connectionUrl, cu
       }));
       return [...configured, ...await Promise.all((await connections.list()).map(describeConnection))];
     },
-    async read({ source, tool, args = {} }) {
-      return withTool({ source, tool }, 'read', async callTool =>
-        unwrap(await callTool({ name: tool, arguments: args })) ?? null);
+    async read({ source, tool, args = {} }, inputs) {
+      return withTool({ source, tool }, 'read', async (callTool, { inputSchema }) => {
+        if (inputs !== undefined) {
+          args = { ...args, ...inputs };
+          const validation = argsValidator(inputSchema)(args);
+          if (!validation.valid) throw new Error(`Invalid read arguments. ${validation.errorMessage}`);
+        }
+        return unwrap(await callTool({ name: tool, arguments: args })) ?? null;
+      });
     },
-    writeArgsValidator(action, bound) {
-      return withTool(action, 'write', (_, { inputSchema }) => {
-        const { inputArgs = [] } = action;
+    previewArgsValidator(access, binding) {
+      return withTool(binding, access, (_, { inputSchema }) => {
+        const label = access === 'read' ? `Read "${binding.id}"` : `Action "${binding.label}"`;
+        const { args = {}, rowArgs = {}, inputArgs = [] } = binding;
+        const bound = new Set(Object.keys(args));
+        for (const [field, names] of [['rowArgs', Object.keys(rowArgs)], ['inputArgs', inputArgs]]) {
+          for (const name of names) {
+            if (bound.has(name)) throw new Error(`${label} ${field}: "${name}" is already bound.`);
+            bound.add(name);
+          }
+        }
         for (const name of inputArgs) {
           if (!acceptsText(inputSchema.properties?.[name])) {
-            throw new Error(`Action "${action.label}" inputArgs: "${name}" must name a text argument of "${action.tool}".`);
+            throw new Error(`${label} inputArgs: "${name}" must name a text argument of "${binding.tool}".`);
           }
         }
         const missing = inputSchema.required?.find(name => !bound.has(name));
-        if (missing) throw new Error(`Action "${action.label}" is missing required property '${missing}'.`);
+        if (missing) throw new Error(`${label} is missing required property '${missing}'.`);
         // Required bindings are checked above. Preview can only validate values already available.
         return argsValidator({ ...inputSchema, required: [] });
       });
