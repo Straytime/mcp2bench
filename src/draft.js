@@ -194,6 +194,16 @@ export function mountDraft(data, onChange) {
 
   return {
     prepareMessage,
+    quote(text, context) {
+      if (pick.disabled) return;
+      const quote = { workbench: data.id, type: 'quote', text };
+      for (const field of ['title', 'url', 'query']) {
+        const value = context?.[field];
+        if (typeof value === 'string' && value.trim()) quote[field] = value;
+      }
+      const source = [quote.title, quote.query && `搜索词「${quote.query}」`, quote.url].filter(Boolean).join(' · ');
+      select(quote, [`摘录「${text}」`, source].filter(Boolean).join('\n'));
+    },
     valid: () => !crop.active() && Boolean(selection || question.value.trim()),
     clear() {
       question.value = '';

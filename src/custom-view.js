@@ -1,6 +1,6 @@
 import framePage from './custom-frame.html';
 
-export function mountCustomView(container, custom, { onSelect, onAction }) {
+export function mountCustomView(container, custom, { onSelect, onAction, onQuote }) {
   const frame = document.createElement('iframe');
   frame.title = '自定义视图';
   frame.setAttribute('sandbox', 'allow-scripts');
@@ -15,6 +15,7 @@ export function mountCustomView(container, custom, { onSelect, onAction }) {
       error.textContent = '自定义视图出错。' + data.message;
       error.hidden = false;
     }
+    if (data.type === 'quote') onQuote(data.text, data.context);
     if (data.type === 'select' && (data.key === null || visible.some(row => row.key === data.key))) {
       onSelect(data.key);
     }

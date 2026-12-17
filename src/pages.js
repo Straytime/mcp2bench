@@ -274,7 +274,7 @@ function page(title, body, showHome = false) {
   }
   #annotation-controls, #selection-preview { display: flex; gap: var(--space); align-items: center; flex-wrap: wrap; }
   #selection-preview:has(#clear-selection[hidden]) { display: none; }
-  #selection { color: var(--accent); font-size: .9rem; overflow-wrap: anywhere; max-height: 4rem; overflow: auto; }
+  #selection { color: var(--accent); font-size: .9rem; overflow-wrap: anywhere; white-space: pre-wrap; max-height: min(8rem, 20vh); overflow: auto; }
   #annotation-controls button, #clear-selection { font-size: .875rem; padding: .25rem .6rem; }
   .row-picker { display: none; position: sticky; right: 0; background: var(--surface); white-space: nowrap; }
   #drag-outline { position: fixed; z-index: 2; pointer-events: none; box-sizing: border-box; border: 2px solid var(--accent); background: #08634e18; }

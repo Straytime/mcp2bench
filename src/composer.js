@@ -40,6 +40,16 @@ export function mountComposer(data) {
   });
   copy?.addEventListener('click', () => deliver(false));
 
+  return {
+    quote(text, context) {
+      if (typeof text !== 'string' || !text.trim()) {
+        announce(status, '请先在自定义视图中选中要引用的文字。', 'alert');
+        return;
+      }
+      draft.quote(text, context);
+    },
+  };
+
   async function deliver(send) {
     setBusy(true);
     manual.hidden = true;

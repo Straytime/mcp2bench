@@ -293,7 +293,7 @@ function createWorkbenchMcp({ sources, store, baseUrl, codex, selections }) {
     return codex.connect(summary(workbench), extra);
   }, { readOnlyHint: false, format: webLink });
   mcp.registerTool('read_workbench_selection', {
-    description: 'Read the selected element or original PNG crop using the temporary reference from the user.',
+    description: 'Read the selected element, quoted text and its source, or original PNG crop using the temporary reference from the user.',
     inputSchema: { reference: z.uuid() },
     annotations: { readOnlyHint: true },
   }, async ({ reference }) => {
