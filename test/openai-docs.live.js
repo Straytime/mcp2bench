@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { call, startRunner } from './helpers.js';
+import { call, readSelection, startRunner } from './helpers.js';
+import { openWorkbenchPage } from './workbench-page.js';
 
 const source = 'openai-docs';
 const tool = 'search_openai_docs';
@@ -48,4 +49,68 @@ test('live OpenAI Docs searches can be saved as a standalone workbench', { timeo
     assert.ok(html.includes(hit.hierarchy.lvl1), `Expected the document title ${hit.hierarchy.lvl1}`);
     assert.ok(html.includes(`href="${hit.url}"`), `Expected a link to ${hit.url}`);
   }
+});
+
+test('live Docs search, reading, quoting and reopening work through the guide example', { timeout: 180_000 }, async t => {
+  const { client } = await startRunner(t, {
+    sources: { [source]: { url: 'https://developers.openai.com/mcp' } },
+  });
+  async function use(name, inputs) {
+    const result = await call(client, name, inputs);
+    assert.ok(!result.isError, result.content[0].text);
+    return result.structuredContent;
+  }
+  const { searchExample: workbench } = await use('get_workbench_design');
+  const draft = await use('preview_workbench_draft', { workbench });
+  assert.deepEqual(draft.rows, []);
+  const saved = await use('save_workbench', { workbench });
+  const { custom, document } = await openWorkbenchPage(t, saved.url);
+  const find = selector => custom.querySelector(selector);
+  await t.waitFor(() => assert.ok(find('input')));
+  let previous;
+  for (const query of [args.query, 'Structured Outputs']) {
+    find('input').value = query;
+    find('#search').click();
+    const search = await use('preview_source_tool', { source, tool, args: { query, limit: 5 } });
+    const hits = search.value.hits.filter(hit => hit.url !== previous);
+    const hit = hits.find(hit => hit.anchor) ?? hits[0];
+    assert.ok(hit, 'Expected a different document for ' + query);
+    const { url, hierarchy, anchor } = hit;
+    await t.waitFor(() => assert.ok(find('#results button')), { timeout: 30_000 });
+    const item = [...custom.querySelectorAll('#results button')].find(button => button.querySelector('small').textContent === url);
+    assert.ok(item, 'Expected a result for ' + url);
+    item.click();
+    const expected = await use('preview_source_tool', {
+      source, tool: 'fetch_openai_doc', args: { url, anchor: anchor || '' },
+    });
+    const detail = find('#detail');
+    await t.waitFor(() => assert.ok(detail.textContent), { timeout: 30_000 });
+    assert.equal(find('#url').textContent, url);
+    assert.ok(find('#title').textContent.includes(hierarchy.lvl1));
+    assert.equal(detail.textContent, expected.value);
+    previous = url;
+  }
+
+  const node = find('#detail').firstChild;
+  const text = node.data.slice(0, 120);
+  custom.getSelection().setBaseAndExtent(node, 0, node, text.length);
+  find('#quote').click();
+  await t.waitFor(() => assert.ok(document.querySelector('#selection').value.includes(previous)));
+  let message;
+  document.defaultView.navigator.clipboard = { async writeText(value) { message = value; } };
+  document.querySelector('#ask [type=submit]').click();
+  await t.waitFor(() => assert.ok(message));
+  assert.deepEqual((await readSelection(client, message)).structuredContent, {
+    workbench: workbench.id, type: 'quote', text,
+    title: find('#title').textContent, url: previous, query: 'Structured Outputs',
+  });
+
+  const reopened = await use('open_workbench', { id: workbench.id });
+  assert.equal(reopened.url, saved.url);
+  const fresh = (await openWorkbenchPage(t, reopened.url)).custom;
+  await t.waitFor(() => assert.equal(fresh.querySelector('input')?.value, ''));
+  assert.equal(fresh.querySelector('#results button'), null);
+  fresh.querySelector('input').value = args.query;
+  fresh.querySelector('#search').click();
+  await t.waitFor(() => assert.ok(fresh.querySelector('#results button')), { timeout: 30_000 });
 });

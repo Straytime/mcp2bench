@@ -286,7 +286,7 @@ function createWorkbenchMcp({ sources, store, baseUrl, codex, selections }) {
     tool: z.string(),
     args: z.record(z.string(), z.unknown()).optional(),
   }, async inputs => ({ value: await sources.read(inputs) }));
-  registerTool(mcp, 'get_workbench_design', 'Read DESIGN.md, shared CSS and examples for a chart and a confirmed action with text inputs. Prefer built-in configuration. Read this before adding custom views.', {}, async () => guide);
+  registerTool(mcp, 'get_workbench_design', 'Read DESIGN.md, shared CSS and runnable examples for a chart, interactive search with excerpts (searchExample) and a confirmed action with text inputs. Prefer built-in configuration. Read this before adding custom views.', {}, async () => guide);
   registerTool(mcp, 'get_workbench', 'Read the complete saved definition to edit and preview it under the same id.', { id: identifier }, async ({ id }) => ({
     workbench: await load(id),
   }));
