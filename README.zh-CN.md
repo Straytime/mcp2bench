@@ -47,7 +47,7 @@ codex mcp add mcp2bench --url http://127.0.0.1:4321/mcp
 
 Agent 用 `list_source_tools` 找到运行器能调用的工具，用 `preview_source_tool` 查看真实返回，再调用 `preview_workbench_draft` 和 `save_workbench`。宿主提示确认时，允许这次保存。保存后的地址可以直接在浏览器打开，也可以用 `list_workbenches` 找回。
 
-查询和动作都使用 `list_source_tools` 返回的 `source`。通过本机连接页接入的服务使用保存的来源引用。在 `sources.local.json` 中配置的 HTTP MCP 使用配置中的名称，例如 `"openai-docs"`。Copilot 使用由 `adapter` 和 `id` 组成的不透明引用，绑定选定的连接和账号。
+固定查询、按需读取和动作都使用 `list_source_tools` 返回的 `source`。通过本机连接页接入的服务使用保存的来源引用。在 `sources.local.json` 中配置的 HTTP MCP 使用配置中的名称，例如 `"openai-docs"`。Copilot 使用由 `adapter` 和 `id` 组成的不透明引用，绑定选定的连接和账号。
 
 ### 直连远程 MCP
 
@@ -88,11 +88,19 @@ copilot --experimental --add-github-mcp-tool=list_issues \
 
 这个公开连接无需令牌。工具名是 `search_openai_docs`，结果数组在 `/hits`，标题和链接分别取 `/hierarchy/lvl1` 和 `/url`。[详细查阅台示例](docs/openai-docs-workbench.md)
 
+想在同一张工作台反复换词搜索，可以用同一个连接给 Agent 这条需求。
+
+> 用 MCP2bench 搭一张 OpenAI 文档查阅台，让我输入关键词搜索，在原页点开章节，选一段原文交给 Agent。请用 `get_workbench_design` 的 `searchExample`，先预览再保存，给我网页地址。
+
+搜索 `MCP Streamable HTTP`，点开章节，选中一段正文后点击「引用选中段落」。在下方核对摘录、标题、链接和提交时的搜索词，可补充问题，再发送或复制。换搜 `Structured Outputs` 无需重新搭台。重开原地址时，搜索框恢复为空。
+
 ## 添加自定义视图或输入框
 
-优先用内置的列、筛选和行操作。需要图表、输入框或特殊布局时，让 Agent 调用 `get_workbench_design`，获取 [DESIGN.md](DESIGN.md)、共用样式、只读示例 `example` 和带备注表单的 `actionExample`。
+优先用内置的列、筛选和行操作。需要图表、输入框或特殊布局时，让 Agent 调用 `get_workbench_design`，获取 [DESIGN.md](DESIGN.md)、共用样式、图表示例 `example`、交互查询示例 `searchExample` 和带备注表单的 `actionExample`。
 
-1. 设置稳定的 `rowKey`。保留 `columns` 就能在表格旁添加 `custom`，省略 `columns` 即可自定义整页主内容。用 `bench.subscribe` 展示筛选后的记录，用 `bench.select(key)` 选中记录。
+如果页面要等用户输入后再查询，在 `reads` 中为每项调用声明唯一的 `id`、来源 `source` 和只读工具 `tool`，可省略固定查询和行键。常量放在 `args`。由用户输入或从上次结果取得的文本参数，在 `inputArgs` 中列出参数名。预览和保存会检查这些声明。用户操作时，自定义视图通过 `await bench.read(id, inputs)` 读取数据，用 `bench.quote(text, { title, url, query })` 将摘录放入提问草稿。
+
+1. 使用 `query` 或 `queries` 时，设置稳定的 `rowKey`。保留 `columns` 就能在表格旁添加 `custom`，省略 `columns` 即可自定义整页主内容。用 `bench.subscribe` 展示筛选后的记录，用 `bench.select(key)` 选中记录。
 2. 从 `list_source_tools` 选择已授权的动作工具。固定参数放在 `args`，当前行的字段用 `rowArgs` 映射。按备注示例声明 `inputArgs: ["note"]` 后，按钮可调用 `bench.requestAction("add-note", { note: textarea.value })`。第一个参数是动作 ID。独立网页会展示目标和参数，用户确认后才提交。工作台包含自定义视图时，点击表格行按钮也需要确认。
 3. 修改已有工作台时，先用 `get_workbench` 取回定义。调用 `preview_workbench_draft` 预览，再用原 ID 调用 `save_workbench` 保存，地址保持不变。打开网页检查脚本交互。
 
@@ -253,8 +261,10 @@ copilot --experimental --add-github-mcp-tool=list_issues \
 
 ## 验收
 
-`npm test` 从公开的 MCP 和网页入口验证预览、保存、筛选、双向选择、复制问题、动作参数校验和重启后重新打开。测试用临时程序记录 Codex 命令参数。核对实际收件时，用两条 Codex 对话分别打开同一张工作台，等本轮回复结束，再从两个网页发送不同的问题，到各自的原对话核对消息和回复。
+`npm test` 使用本地模拟的外部 MCP 和 jsdom，从公开的 MCP 和网页入口验证预览、保存、筛选、按需读取、失败重试、双向选择、复制摘录和问题、动作参数校验及重启后重开。测试用临时程序记录 Codex 命令参数。核对实际收件时，用两条 Codex 对话分别打开同一张工作台，等本轮回复结束，再从两个网页发送不同的问题，到各自的原对话核对消息和回复。
 
 在 Cursor 本地工作区让 Agent 先搭表格，再用 `get_workbench_design` 添加自定义视图。打开独立网页，分别从表格和自定义视图选择记录，筛掉所选记录后检查两处是否都取消选择。省略表格后再验一次。对带文本的操作，先取消并确认没有写入，再对已授权的测试记录确认一次，到来源核对内容和次数。
 
-用 `node --test test/openai-docs.live.js` 联网验证公开的 OpenAI 文档 MCP。桌面验收使用 Cursor 的本地工作区，打开已保存的工作台，通过回复中的独立网页链接核对实时数据。GitHub 写回使用已授权的测试仓库，并在 GitHub 核对生成的 Issue。重启后从原地址换一条构建再次核对写回。
+用 `node --test test/openai-docs.live.js` 联网验证公开 OpenAI 文档 MCP 的固定表格和交互查询。网页使用 jsdom，剪贴板由测试模拟。桌面验收时，在 Cursor 本地工作区让 Agent 搭建交互示例，从独立网页用鼠标选择原文并复制问题，粘贴到接入同一运行器的对话。请 Agent 用 `read_workbench_selection` 读回，与预览逐项核对原文、来源和搜索词，再从原地址重新搜索。[完整验收步骤](docs/openai-docs-workbench.md)
+
+GitHub 写回使用已授权的测试仓库，并在 GitHub 核对生成的 Issue。重启后从原地址换一条构建再次核对写回。

@@ -3,10 +3,10 @@ import { mountCustomView } from './custom-view.js';
 import { reviewAction, visibleRows } from './records.js';
 
 const data = JSON.parse(document.querySelector('#view-data').textContent);
-mountComposer(data);
-if (data.custom) mountViews(data);
+const composer = mountComposer(data);
+if (data.custom) mountViews(data, composer.quote);
 
-function mountViews(data) {
+function mountViews(data, onQuote) {
   const { id, custom, rows, actions } = data;
   const filters = Array.from(document.querySelectorAll('.filters select'));
   const body = document.querySelector('tbody');
@@ -15,7 +15,9 @@ function mountViews(data) {
   const dialog = document.querySelector('dialog');
   const error = document.querySelector('#action-error');
   const form = dialog.querySelector('form');
-  const view = mountCustomView(document.querySelector('#custom'), custom, { onSelect: select, onAction: requestAction });
+  const view = mountCustomView(document.querySelector('#custom'), custom, {
+    onSelect: select, onAction: requestAction, onQuote,
+  });
   let visible;
   let selectedKey = null;
 
@@ -66,7 +68,7 @@ function mountViews(data) {
     error.hidden = true;
     data.current = visible.find(row => row.key === selectedKey);
     if (!data.current) selectedKey = null;
-    clear.hidden = selectedKey === null;
+    if (clear) clear.hidden = selectedKey === null;
     for (const { key, radio } of visible) {
       if (radio) radio.checked = key === selectedKey;
     }
@@ -75,7 +77,7 @@ function mountViews(data) {
 
   function filterRows() {
     visible = visibleRows(rows, filters);
-    count.textContent = `${visible.length} 条记录`;
+    if (count) count.textContent = `${visible.length} 条记录`;
     if (body) {
       body.replaceChildren(...visible.map(row => row.line));
       if (!visible.length) {
@@ -109,6 +111,6 @@ function mountViews(data) {
       filterRows();
     });
   }
-  clear.addEventListener('click', () => select(null));
+  clear?.addEventListener('click', () => select(null));
   filterRows();
 }

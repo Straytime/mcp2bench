@@ -22,8 +22,20 @@ window.addEventListener('message', event => {
       if (state) listener(state);
       return () => listeners.delete(listener);
     },
+    quote(text, context) { port.postMessage({ type: 'quote', text, context }); },
     select(key) { port.postMessage({ type: 'select', key }); },
     requestAction(id, inputs = {}) { port.postMessage({ type: 'action', id, inputs }); },
+    read(id, inputs = {}) {
+      return new Promise((resolve, reject) => {
+        const { port1, port2 } = new MessageChannel();
+        port1.onmessage = ({ data }) => {
+          port1.close();
+          if (data.error !== undefined) reject(new Error(data.error));
+          else resolve(data.value);
+        };
+        port.postMessage({ type: 'read', id, inputs }, [port2]);
+      });
+    },
   };
   port.onmessage = event => {
     state = event.data;

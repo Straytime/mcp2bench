@@ -49,7 +49,7 @@ To send questions from a workbench, keep the original Codex conversation open. S
 
 The agent uses `list_source_tools` to find the runner's connected tools and `preview_source_tool` to inspect live results. It then calls `preview_workbench_draft` and `save_workbench`. Approve the save if the agent host prompts you. The saved address opens directly in a browser. Use `list_workbenches` to find it again.
 
-Use the `source` from `list_source_tools` in queries and actions. Connections made through the local page use their saved source reference. HTTP MCPs set up in `sources.local.json` use the configured name, such as `"openai-docs"`. Copilot sources use an opaque reference with `adapter` and `id` tied to the selected connection and account.
+Use the `source` from `list_source_tools` in queries, on-demand reads and actions. Connections made through the local page use their saved source reference. HTTP MCPs set up in `sources.local.json` use the configured name, such as `"openai-docs"`. Copilot sources use an opaque reference with `adapter` and `id` tied to the selected connection and account.
 
 ### Connect a remote MCP directly
 
@@ -90,11 +90,19 @@ Give your agent a task that uses the public docs source.
 
 The public docs connection requires no token. The tool is `search_openai_docs`, the results array is at `/hits`, and each title and URL are at `/hierarchy/lvl1` and `/url`.
 
+For a workbench that accepts new searches each time, use the same connection and ask the agent for an interactive view.
+
+> Build a reusable OpenAI Docs search workbench with MCP2bench. Let me type a query, open a result on the same page and quote a passage in a question. Start with `searchExample` from `get_workbench_design`. Preview it, save it and share its address.
+
+Search for `MCP Streamable HTTP`, open a chapter and select a passage. Click the quote button to review the excerpt, title, URL and submitted query below. Add an optional question and send or copy when ready. Try `Structured Outputs` next. Reopening the saved URL gives you an empty search box.
+
 ## Add a custom view or an input
 
-Start with built-in columns, filters and row actions. For a chart, a form or a different layout, ask the agent to call `get_workbench_design`. It returns [DESIGN.md](DESIGN.md), the shared CSS, a read-only `example` and an `actionExample` with a note form.
+Start with built-in columns, filters and row actions. For a chart, a form or a different layout, ask the agent to call `get_workbench_design`. It returns [DESIGN.md](DESIGN.md), the shared CSS, a chart `example`, the interactive `searchExample` and an `actionExample` with a note form.
 
-1. Use a stable `rowKey`. Keep `columns` alongside `custom` or omit them for a full custom view. Use `bench.subscribe` to render filtered rows and `bench.select(key)` to select one.
+For an input-driven view, declare `reads` with a unique `id`, a `source` and a read-only `tool` for each call. Use `args` for constants. List the names of text arguments in `inputArgs`. Their values can come from user input or a previous read. The view can start without a fixed query or row key. Preview and save check the declarations. The view calls `await bench.read(id, inputs)` on interaction and `bench.quote(text, { title, url, query })` to add an excerpt to the question draft.
+
+1. With `query` or `queries`, use a stable `rowKey`. Keep `columns` alongside `custom` or omit them for a full custom view. Use `bench.subscribe` to render filtered rows and `bench.select(key)` to select one.
 2. Choose an authorized action from `list_source_tools`. Bind fixed arguments in `args` and record fields in `rowArgs`. For a text field, declare `inputArgs: ["note"]` and call `bench.requestAction("add-note", { note: textarea.value })` using the action ID and field name from the example. The standalone page asks you to confirm the target and arguments before submission. This also applies to table row buttons when the workbench includes a custom view.
 3. For edits, start with `get_workbench`. Call `preview_workbench_draft` and then `save_workbench` with the original ID to keep the address. Open it in a browser to test the script.
 
@@ -234,16 +242,16 @@ In the GitHub example, filter by repository or branch, select a failed run, and 
 
 Reuse the same data directory, source configuration, and port after a restart. The same address opens the saved workbench and reads current data from its sources.
 
-Type a question at the bottom of the page. Check the last six characters of the Codex conversation ID before choosing **发送给 Codex** (Send to Codex). Only this button invokes `codex queue`. Acceptance means the command succeeded. Check the original conversation for receipt and a reply.
+The workbench controls are labelled in Chinese. Type a question at the bottom of the page. Check the last six characters of the Codex conversation ID before choosing **Send to Codex**. Only this button invokes `codex queue`. Acceptance means the command succeeded. Check the original conversation for receipt and a reply.
 
-If the destination is missing or outdated, choose **复制问题** (Copy question) and paste the workbench ID and original text into your chosen conversation. If the browser blocks clipboard access, copy the selected text manually. Failed or uncertain sends keep the draft. Check the original conversation before retrying. The runner never retries automatically.
+If the destination is missing or outdated, choose **Copy question** and paste the workbench ID and original text into your chosen conversation. If the browser blocks clipboard access, copy the selected text manually. Failed or uncertain sends keep the draft. Check the original conversation before retrying. The runner never retries automatically.
 
 To share a selection with or without a note, use the controls next to the question field.
 
-- **点选元素** (Pick element) highlights a cell, row, column heading, link, filter or entire custom view. To include a record from a custom view, select it before entering this mode. The selection keeps the record and filters from that moment.
-- **框选区域** (Crop area) previews only the pixels inside the rectangle. Use point selection for isolated custom views.
+- **Pick element** highlights a cell, row, column heading, link, filter or entire custom view. To include a record from a custom view, select it before entering this mode. The selection keeps the record and filters from that moment.
+- **Crop area** previews only the pixels inside the rectangle. Use point selection for isolated custom views.
 
-Pick again to replace the selection, use **清除选区** to remove it or press **Esc** to resume browsing with the draft intact. Review the preview before sending or copying. Both include a temporary reference. An agent connected to the same runner can use `read_workbench_selection` to retrieve the selected context or original PNG. References expire after ten minutes or on runner restart.
+Pick again to replace the selection, use **Clear selection** to remove it or press **Esc** to resume browsing with the draft intact. Review the preview before sending or copying. Both include a temporary reference. An agent connected to the same runner can use `read_workbench_selection` to retrieve the selected context or original PNG. References expire after ten minutes or on runner restart.
 
 ## Local settings
 
@@ -255,8 +263,10 @@ Pick again to replace the selection, use **清除选区** to remove it or press 
 
 ## Verification
 
-`npm test` checks preview, saving, filtering, shared selection, copying questions, action validation and reopening after a restart through the public MCP and web interfaces. A temporary test executable records Codex command arguments. To verify receipt, open the same workbench from two Codex conversations. After each turn ends, send different questions from the two browser pages and check each reply in the original conversation.
+`npm test` checks preview, saving, filtering, interactive reads, error recovery, shared selection, copying excerpts and questions, action validation and reopening after a restart. It uses local MCP sources and jsdom. A temporary test executable records Codex command arguments. To verify receipt, open the same workbench from two Codex conversations. After each turn ends, send different questions from the two browser pages and check each reply in the original conversation.
 
 In a local Cursor workspace, ask the Agent to build a table, then add a custom view using `get_workbench_design`. Open the standalone URL, select a row from each view and filter it out. Check that both selections clear. Repeat with a full custom view. For a text action, cancel first and verify no change. Confirm once on an authorized test record and check the exact text at the source.
 
-Run `node --test test/openai-docs.live.js` to check the public OpenAI Docs MCP over the network. For desktop acceptance, open a saved workbench in a local Cursor workspace and check live data at the standalone link in the reply. For GitHub write-back acceptance, use an authorized test repository and check the resulting issue on GitHub. Restart the runner and use the same workbench address to repeat the check on another build.
+Run `node --test test/openai-docs.live.js` to check the fixed table and interactive view against the public OpenAI Docs MCP. The test uses jsdom and a simulated clipboard. For desktop acceptance, have the agent build the interactive example in a local Cursor workspace. Open its standalone link in a browser, drag to select text and copy the question. Paste it into a chat connected to the same runner. Ask the agent to call `read_workbench_selection` and compare the text, source and submitted query with the preview. Reopen the address and search again.
+
+For GitHub write-back acceptance, use an authorized test repository and check the resulting issue on GitHub. Restart the runner and use the same workbench address to repeat the check on another build.

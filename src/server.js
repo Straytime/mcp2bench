@@ -9,7 +9,7 @@ import { guide } from './design.js';
 import { actionPage, homePage, messagePage, sourceConnectionPage, workbenchPage } from './pages.js';
 import { sourceConnectionPath, sourceConnectionRequest, sourceEndpoint } from './source-connections.js';
 import { createSources, sourceReference } from './sources.js';
-import { createWorkbenchStore, identifier, previewWorkbench, readTable, runRowAction, workbenchSchema } from './workbenches.js';
+import { createWorkbenchStore, identifier, previewWorkbench, readTable, runRead, runRowAction, workbenchSchema } from './workbenches.js';
 
 export async function createRunner({ dataDir = '.workbench', sourcesFile, env = process.env, cursorSdk } = {}) {
   const sources = await createSources(sourcesFile, env, dataDir, source =>
@@ -72,15 +72,25 @@ export async function createRunner({ dataDir = '.workbench', sourcesFile, env = 
         return;
       }
 
-      const sendMatch = pathname.match(/^\/workbenches\/([^/]+)\/send$/);
-      if (request.method === 'POST' && (pathname === '/selections' || sendMatch)) {
+      const post = pathname.match(/^\/workbenches\/([^/]+)\/(send|read)$/);
+      if (request.method === 'POST' && (pathname === '/selections' || (post && identifier.safeParse(post[1]).success))) {
         if (origin !== 'http://' + host) {
           response.writeHead(403).end();
           return;
         }
         const body = JSON.parse(await text(request));
-        if (sendMatch) {
-          const status = await codex.send(sendMatch[1], body)
+        if (post?.[2] === 'read') {
+          try {
+            const workbench = await store.get(post[1]);
+            const value = await runRead(workbench, body, sources);
+            response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(value));
+          } catch (error) {
+            response.writeHead(502, { 'content-type': 'application/json' }).end(JSON.stringify({
+              message: error.detail ?? error.message, reconnectUrl: error.reconnectUrl,
+            }));
+          }
+        } else if (post) {
+          const status = await codex.send(post[1], body)
             .catch(error => error.code === 'ENOENT' || error.code === 'EACCES' ? 503 : 502);
           response.writeHead(status).end();
         } else {
@@ -278,7 +288,7 @@ function createWorkbenchMcp({ sources, store, baseUrl, codex, selections }) {
     tool: z.string(),
     args: z.record(z.string(), z.unknown()).optional(),
   }, async inputs => ({ value: await sources.read(inputs) }));
-  registerTool(mcp, 'get_workbench_design', 'Read DESIGN.md, shared CSS and examples for a chart and a confirmed action with text inputs. Prefer built-in configuration. Read this before adding custom views.', {}, async () => guide);
+  registerTool(mcp, 'get_workbench_design', 'Read DESIGN.md, shared CSS and runnable examples for a chart, interactive search with excerpts (searchExample) and a confirmed action with text inputs. Prefer built-in configuration. Read this before adding custom views.', {}, async () => guide);
   registerTool(mcp, 'get_workbench', 'Read the complete saved definition to edit and preview it under the same id.', { id: identifier }, async ({ id }) => ({
     workbench: await load(id),
   }));
@@ -293,7 +303,7 @@ function createWorkbenchMcp({ sources, store, baseUrl, codex, selections }) {
     return codex.connect(summary(workbench), extra);
   }, { readOnlyHint: false, format: webLink });
   mcp.registerTool('read_workbench_selection', {
-    description: 'Read the selected element or original PNG crop using the temporary reference from the user.',
+    description: 'Read the selected element, quoted text and its source, or original PNG crop using the temporary reference from the user.',
     inputSchema: { reference: z.uuid() },
     annotations: { readOnlyHint: true },
   }, async ({ reference }) => {

@@ -1,4 +1,5 @@
 import { readFile } from 'node:fs/promises';
+import { searchExample } from './search-example.js';
 
 export const css = await readFile(new URL('./workbench.css', import.meta.url), 'utf8');
 const design = await readFile(new URL('../DESIGN.md', import.meta.url), 'utf8');
@@ -53,4 +54,4 @@ review.onclick = () => {
   },
 };
 
-export const guide = { design, css, example, actionExample };
+export const guide = { design, css, example, actionExample, searchExample };

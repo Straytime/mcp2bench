@@ -121,6 +121,39 @@ test('Codex can retrieve a selection-only message and the page clears it on acce
   assert.deepEqual(structuredContent.filters, {});
 });
 
+test('Codex and fallback copy receive the same reviewed excerpt when sending fails', async t => {
+  const { codex, commands } = await setup(t, { exitCode: 1 });
+  const custom = {
+    html: '<button>引用构建记录</button>',
+    js: `document.querySelector('button').onclick = () =>
+      bench.quote('构建用了 60 秒', { title: '构建记录', url: 'https://example.test/43', query: 'release' });`,
+  };
+  const saved = await codex.callTool({
+    name: 'save_workbench', arguments: { workbench: { ...workbench, rowKey: '/branch', custom } }, _meta: { threadId: first },
+  });
+  const { document, custom: view } = await openWorkbenchPage(t, saved.structuredContent.collaborationUrl);
+  const { question, submit, status } = compose(document, '正常吗？');
+  await t.waitFor(() => assert.ok(view.querySelector('button')));
+  view.querySelector('button').click();
+  const preview = document.querySelector('#selection');
+  await t.waitFor(() => assert.match(preview.value, /构建用了 60 秒/));
+  assert.deepEqual(await commands(), []);
+  submit.click();
+  view.defaultView.bench.quote('另外一条记录');
+  await t.waitFor(() => assert.match(status.textContent, /无法确认/), { timeout: 5000 });
+  assert.match(preview.value, /构建用了 60 秒/);
+  assert.equal(question.value, '正常吗？');
+  document.querySelector('#copy-question').click();
+  await t.waitFor(() => assert.match(status.textContent, /手动复制/));
+  const [command] = await commands();
+  for (const message of [command[4], document.activeElement.value]) {
+    assert.doesNotMatch(message, /构建用了|example.test/);
+    assert.deepEqual((await readSelection(codex, message)).structuredContent, {
+      type: 'quote', workbench: 'branches', text: '构建用了 60 秒', title: '构建记录', url: 'https://example.test/43', query: 'release',
+    });
+  }
+});
+
 test('GET filtering keeps this page connected while the filtered bookmark stays unbound', async t => {
   const { codex } = await setup(t);
   const saved = await codex.callTool({ name: 'save_workbench', arguments: { workbench }, _meta: { threadId: first } });

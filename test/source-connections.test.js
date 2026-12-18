@@ -7,6 +7,7 @@ import test from 'node:test';
 import { JSDOM } from 'jsdom';
 import { z } from 'zod';
 import { actionTargets, call, postAction, startRunner, startSource, stop } from './helpers.js';
+import { openWorkbenchPage } from './workbench-page.js';
 
 async function submit(form, values) {
   const target = new URL(form.action);
@@ -233,6 +234,41 @@ test('a saved workbench links to its manual connection when discovery or a call 
   assert.equal(uncertain.status, 502);
   assert.match(await uncertain.text(), /操作结果不确定/);
   assert.equal(writes, 1);
+});
+
+test('a denied interactive read offers reconnection outside the custom view and can be retried', async t => {
+  const apiKey = { header: 'x-fixture-key', value: 'original' };
+  const url = await startSource(t, mcp => {
+    mcp.registerTool('latest_build', { annotations: { readOnlyHint: true } }, () => ({
+      content: [{ type: 'text', text: 'release' }],
+    }));
+  }, { apiKey });
+  const { client } = await startRunner(t);
+  const { source, connectionUrl } = (await call(client, 'request_source_connection', { url })).structuredContent;
+  async function connect(target) {
+    const form = (await openPage(target)).querySelector('form:has([name=credential])');
+    const response = await submit(form, { type: 'api-key', header: apiKey.header, credential: apiKey.value });
+    assert.equal(response.status, 200);
+  }
+  await connect(connectionUrl);
+  const saved = await call(client, 'save_workbench', { workbench: {
+    id: 'latest', title: 'Latest build', reads: [{ id: 'latest', source, tool: 'latest_build' }],
+    custom: { html: '<p>Build</p>', js: 'void 0' },
+  } });
+  const { document, custom } = await openWorkbenchPage(t, saved.structuredContent.url);
+  await t.waitFor(() => assert.ok(custom.defaultView.bench));
+  const read = () => custom.defaultView.bench.read('latest');
+  apiKey.value = 'rotated';
+  await assert.rejects(read(), error => {
+    assert.match(error.message, /Authorization rejected/);
+    assert.ok(!error.message.includes(connectionUrl));
+    return true;
+  });
+  const link = document.querySelector('#custom a');
+  assert.equal(link?.href, connectionUrl);
+  await connect(link.href);
+  assert.equal(await read(), 'release');
+  assert.equal(document.querySelector('#custom a'), null);
 });
 
 test('a credential submitted for a confirmed endpoint does not reach a redirect target', async t => {

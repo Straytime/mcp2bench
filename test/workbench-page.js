@@ -27,6 +27,7 @@ function loadCustomFrame(t, frame) {
   // JSDOM does not load srcdoc or transfer MessagePorts. Run both documents
   // with the browser's message boundary supplied by a real MessageChannel.
   const child = frame.contentWindow;
+  child.MessageChannel = MessageChannel;
   child.postMessage = (data, origin, ports) => {
     for (const port of ports) t.after(() => port.close());
     child.dispatchEvent(new child.MessageEvent('message', { source: window, data, ports }));

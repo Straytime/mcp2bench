@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { call, readSelection, startRunner, startSource, stop } from './helpers.js';
+import { call, copySelection, readSelection, startRunner, startSource, stop } from './helpers.js';
 import { openWorkbenchPage } from './workbench-page.js';
 
 async function openBuilds(t, changes = {}, search = '') {
@@ -23,15 +23,7 @@ async function openBuilds(t, changes = {}, search = '') {
   const { document } = page;
   const find = selector => document.querySelector(selector);
   const copy = find('#ask [type=submit]');
-  async function copySelection() {
-    let clipboard;
-    document.defaultView.navigator.clipboard = { async writeText(text) { clipboard = text; } };
-    assert.equal(copy.disabled, false);
-    copy.click();
-    await t.waitFor(() => assert.ok(clipboard, find('#ask-status').textContent));
-    return { clipboard, read: () => readSelection(client, clipboard) };
-  }
-  return { ...runner, ...page, records, find, copy, copySelection };
+  return { ...runner, ...page, records, find, copy, copySelection: () => copySelection(t, document, client) };
 }
 
 test('annotation replaces the preview without following links or opening controls and Esc restores browsing', async t => {
@@ -151,6 +143,71 @@ test('custom views keep the annotated record and filters when the live selection
       workbench: 'build-duration', type: 'custom', source: 'ci', rowKey: '42', record: records[0], filters: { branch: 'main' },
     });
   }
+});
+
+test('copying a custom view excerpt shares the selected text and its original visible source through MCP', async t => {
+  const custom = {
+    html: '<p>开头  保留 &lt;文本&gt;\n和空格  结尾</p><button>引用</button><button id="next">下一篇</button>',
+    js: `const source = { title: '构建指南', url: 'https://example.test/42', query: '耗时', private: 'omit' };
+      document.querySelector('button').onclick = () => bench.quote(getSelection().toString(), source);
+      document.querySelector('#next').onclick = () => {
+        source.title = '发布指南';
+        source.url = 'https://example.test/43';
+        source.query = '发布';
+        document.querySelector('p').textContent = '新版发布须知';
+      };`,
+  };
+  const { custom: view, find, copySelection } = await openBuilds(t, { custom });
+  await t.waitFor(() => assert.ok(view.querySelector('p')));
+  const node = view.querySelector('p').firstChild;
+  view.getSelection().setBaseAndExtent(node, 2, node, node.length - 2);
+  view.querySelector('button').click();
+  await t.waitFor(() => assert.match(find('#selection').value, /构建指南/));
+  view.querySelector('#next').click();
+  const preview = find('#selection').value;
+  const text = '  保留 <文本>\n和空格  ';
+  for (const value of [text, '构建指南', 'https://example.test/42', '耗时']) assert.ok(preview.includes(value), preview);
+  assert.doesNotMatch(preview, /发布|omit/);
+  const { clipboard, read } = await copySelection();
+  assert.doesNotMatch(clipboard, /构建指南|保留/);
+  assert.deepEqual((await read()).structuredContent, {
+    workbench: 'build-duration', type: 'quote', text, title: '构建指南', url: 'https://example.test/42', query: '耗时',
+  });
+});
+
+test('empty selections leave the draft intact, and replacing or clearing an excerpt keeps the question', async t => {
+  const custom = {
+    html: '<p>甲 乙</p><button>引用</button>',
+    js: "document.querySelector('button').onclick = () => bench.quote(getSelection().toString())",
+  };
+  const { document, custom: view, find, copy } = await openBuilds(t, { custom });
+  await t.waitFor(() => assert.ok(view.querySelector('p')));
+  const quote = index => {
+    const node = view.querySelector('p').firstChild;
+    view.getSelection().setBaseAndExtent(node, index, node, index + 1);
+    view.querySelector('button').click();
+  };
+  const preview = find('#selection');
+  quote(1);
+  await t.waitFor(() => assert.match(find('#ask-status').textContent, /选中/));
+  assert.equal(preview.value, '');
+  assert.equal(copy.disabled, true);
+
+  quote(0);
+  await t.waitFor(() => assert.match(preview.value, /甲/));
+  const question = find('#question');
+  question.value = '怎么理解？';
+  question.dispatchEvent(new document.defaultView.Event('input'));
+  quote(2);
+  await t.waitFor(() => assert.match(preview.value, /乙/));
+  assert.doesNotMatch(preview.value, /甲/);
+  view.getSelection().removeAllRanges();
+  view.querySelector('button').click();
+  await t.waitFor(() => assert.match(find('#ask-status').textContent, /选中/));
+  assert.match(preview.value, /乙/);
+  find('#clear-selection').click();
+  assert.equal(preview.value, '');
+  assert.equal(question.value, '怎么理解？');
 });
 
 function drag(document, start, end) {
