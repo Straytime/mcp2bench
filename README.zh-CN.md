@@ -290,6 +290,8 @@ copilot --experimental --add-github-mcp-tool=list_issues \
 
 ## 验收
 
+[GitHub Actions](.github/workflows/ci.yml) 会在创建或更新 PR、推送到 `main` 时，在 Ubuntu 和 Node.js 24 环境中运行 `npm ci` 和 `npm test`。开发时可在本地运行 `npm test`，尽早发现问题。下文的真实 MCP 和桌面验收另行执行。
+
 `npm test` 使用本地模拟的外部 MCP 和 jsdom，从公开的 MCP 和网页入口验证预览、保存、筛选、按需读取、失败重试、双向选择、复制摘录和问题、动作参数校验及重启后重开。调用测试在本机模拟逐次确认、取消、评论被拒、回执丢失和回读失败，不写入 GitHub。测试用临时程序记录 Codex 命令参数。核对实际收件时，用两条 Codex 对话分别打开同一张工作台，等本轮回复结束，再从两个网页发送不同的问题，到各自的原对话核对消息和回复。
 
 在 Cursor 本地工作区让 Agent 先搭表格，再用 `get_workbench_design` 添加自定义视图。打开独立网页，分别从表格和自定义视图选择记录，筛掉所选记录后检查两处是否都取消选择。省略表格后再验一次。对带文本的操作，先取消并确认没有写入，再对已授权的测试记录确认一次，到来源核对内容和次数。
