@@ -150,7 +150,8 @@ export function mountDraft(data, onChange) {
     const record = context.rowKey ? `记录 ${context.rowKey}` : context.rowPosition ? `原表第 ${context.rowPosition} 行` : '';
     const label = [context.label ?? labels[context.type], context.column?.label, context.filter?.label, value, record];
     if (context.type === 'custom') label.push(...Object.values(filters));
-    select({ workbench: data.id, filters, ...context, value }, label.filter(Boolean).join(' · '), highlight);
+    const filterKeys = data.filterKeys ?? undefined;
+    select({ workbench: data.id, filters, filterKeys, ...context, value }, label.filter(Boolean).join(' · '), highlight);
   }
 
   question.addEventListener('input', onChange);

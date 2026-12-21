@@ -180,7 +180,6 @@ export function mountPreset(container, data, { onSelect, onFilter, replaceRows, 
 
   async function run(id) {
     const call = callsById.get(id);
-    if (!call || blocked(call)) return;
     const request = { inputs: bindings(call.inputArgs ?? {}), pending: true };
     results.set(id, request);
     const listing = collection?.from === id;
@@ -253,7 +252,6 @@ export function mountPreset(container, data, { onSelect, onFilter, replaceRows, 
       input.setAttribute('aria-label', label);
       input.placeholder = component.placeholder ?? '';
       inputs.set(component.id, { control: input });
-      required.add(component.id);
       const button = element('button', label);
       button.className = 'primary';
       button.type = 'button';
@@ -305,7 +303,12 @@ export function mountPreset(container, data, { onSelect, onFilter, replaceRows, 
     if (label) section.append(element('h2', label));
     if (type === 'custom') {
       const view = mountCustomView(section, component, {
-        componentScript: data.componentScript, onSelect: select, onFilter, onInput: setInput, onCall: run,
+        componentScript: data.componentScript, onSelect: select, onFilter, onInput: setInput,
+        onCall(id, report) {
+          const call = callsById.get(id);
+          if (!call) return report('工作台未声明调用「' + id + '」。');
+          if (!blocked(call)) run(id);
+        },
       });
       updates.push((rows, selected) => view.update(rows, selected?.key ?? null, {
         filterKeys: filters.filterKeys,
@@ -384,6 +387,16 @@ export function mountPreset(container, data, { onSelect, onFilter, replaceRows, 
   }
 
   container.append(render(preset));
+  const frames = container.querySelectorAll('iframe');
+  if (frames.length > 1) {
+    const titles = Array.from(frames, frame => frame.title);
+    frames.forEach((frame, index) => {
+      const title = frame.title;
+      if (!frame.parentElement.querySelector('h2') || titles.indexOf(title) !== titles.lastIndexOf(title)) {
+        frame.title = title + ' ' + (index + 1);
+      }
+    });
+  }
   return {
     update(visible, selectedKey, scope) {
       filters = scope;

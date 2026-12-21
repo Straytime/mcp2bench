@@ -3,11 +3,12 @@ import { snapdom } from '@zumer/snapdom';
 
 function elementText(x, y) {
   const hit = document.elementFromPoint(x, y);
-  const element = hit?.closest('button, input, textarea, select, [aria-label]') ?? hit;
+  const element = hit?.closest('button, input, textarea, select') ?? hit;
   if (!element) return;
   const label = element.getAttribute('aria-label');
   if (element.matches('input:not([type=password]), textarea, select')) {
-    const value = element.selectedOptions?.[0]?.textContent ?? element.value;
+    let value = element.selectedOptions?.[0]?.textContent ?? element.value;
+    if (element.type === 'checkbox' || element.type === 'radio') value = element.checked ? '已选中' : '未选中';
     return [label, value].filter(Boolean).join(' · ');
   }
   return label || (element.innerText ?? element.textContent);

@@ -22,6 +22,16 @@ function forTestRepository(example) {
   return JSON.parse(JSON.stringify(example).replaceAll('YOUR-OWNER', target.owner).replaceAll('YOUR-REPO', target.repo));
 }
 
+async function previewSaveAndOpen(client, workbench) {
+  const preview = await call(client, 'preview_workbench_draft', { workbench });
+  assert.equal(preview.isError, undefined, preview.content[0].text);
+  const saved = await call(client, 'save_workbench', { workbench });
+  assert.equal(saved.isError, undefined, saved.content[0].text);
+  const reopened = await call(client, 'open_workbench', { id: workbench.id });
+  assert.equal(reopened.structuredContent.url, saved.structuredContent.url);
+  return reopened.structuredContent;
+}
+
 async function github(t, preset, {
   runs = [build(1, 'main'), build(2, 'main', 'success'), build(3, 'feature')],
   rejectComment = false, rejectRead = false, lost, layout, component, receipt = { id: '17590', url: issueUrl },
@@ -77,13 +87,8 @@ async function github(t, preset, {
   if (layout) example.preset.type = layout;
   if (component) example.preset = { type: 'stack', children: [example.preset, component] };
   const workbench = forTestRepository(example);
-  const preview = await call(client, 'preview_workbench_draft', { workbench });
-  assert.equal(preview.isError, undefined, preview.content[0].text);
-  const saved = await call(client, 'save_workbench', { workbench });
-  assert.equal(saved.isError, undefined, saved.content[0].text);
-  const reopened = await call(client, 'open_workbench', { id: workbench.id });
-  assert.equal(reopened.structuredContent.url, saved.structuredContent.url);
-  const { document } = await openWorkbenchPage(t, reopened.structuredContent.url);
+  const opened = await previewSaveAndOpen(client, workbench);
+  const { document } = await openWorkbenchPage(t, opened.url);
   const find = selector => document.querySelector('#preset ' + selector);
   const field = name => find('[name=' + name + ']');
   function fill(name, value) {
@@ -99,7 +104,7 @@ async function github(t, preset, {
     dialog.querySelector(confirm ? '[type=submit]' : '[type=button]').click();
     return content;
   }
-  return { client, workbench, opened: reopened.structuredContent, document, requests, find, field, fill, button, review };
+  return { client, workbench, opened, document, requests, find, field, fill, button, review };
 }
 
 for (const [original, section, api] of [
@@ -117,12 +122,8 @@ for (const [original, section, api] of [
     assert.notDeepEqual(variant.preset, workbench.preset);
     workbench.preset = variant.preset;
     assert.deepEqual(workbench, variant);
-    const preview = await call(client, 'preview_workbench_draft', { workbench });
-    assert.equal(preview.isError, undefined, preview.content[0].text);
-    const saved = await call(client, 'save_workbench', { workbench });
-    assert.equal(saved.structuredContent.url, opened.url);
+    assert.deepEqual(await previewSaveAndOpen(client, workbench), opened);
     assert.deepEqual((await call(client, 'get_workbench', { id })).structuredContent.workbench, workbench);
-    assert.deepEqual((await call(client, 'open_workbench', { id })).structuredContent, opened);
     assert.ok(requests.every(request => request.name === 'actions_list'));
   });
 }
@@ -354,6 +355,20 @@ test('trend groups sampled failures by UTC date and follows branch and event loc
   await t.waitFor(() => assert.match(day('2026-05-04').ariaLabel, /0 次失败/));
   assert.match(day('2026-05-05').ariaLabel, /1 次失败/);
   assert.equal(requests.length, reads);
+});
+
+test('a pointed build keeps the date filter after the user clears it', async t => {
+  const { document, client, day, find } = await trend(t);
+  const list = find('.bench-list');
+  day('2026-05-04').click();
+  await t.waitFor(() => assert.equal(list.children.length, 2));
+  document.querySelector('#annotate-element').click();
+  list.querySelector('button').click();
+  document.querySelector('#cancel-annotation').click();
+  day('2026-05-04').click();
+  await t.waitFor(() => assert.equal(list.children.length, 3));
+  const { read } = await copySelection(t, document, client);
+  assert.deepEqual((await read()).structuredContent.filterKeys, ['1', '3']);
 });
 
 test('switching days clears hidden selections and keeps the other dates available without refetching', async t => {

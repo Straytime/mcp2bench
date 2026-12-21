@@ -17,17 +17,18 @@ export function mountCustomView(container, custom, {
   reconnect.target = '_blank';
   const { port1, port2 } = new MessageChannel();
   let visible = [];
+  function report(message) {
+    error.textContent = frame.title + '出错。' + message;
+    error.hidden = false;
+  }
   port1.onmessage = async ({ data, ports }) => {
-    if (data.type === 'error') {
-      error.textContent = frame.title + '出错。' + data.message;
-      error.hidden = false;
-    }
+    if (data.type === 'error') report(data.message);
     if (data.type === 'select' && (data.key === null || visible.some(row => row.key === data.key))) {
       onSelect(data.key);
     }
     if (component) {
       if (data.type === 'height') frame.style.height = data.height + 'px';
-      if (data.type === 'run') onCall(data.id);
+      if (data.type === 'run') onCall(data.id, report);
       if (data.type === 'input') onInput(data.id, data.value);
       if (data.type === 'filter' && (data.keys === null || Array.isArray(data.keys))) onFilter(data.keys);
       return;

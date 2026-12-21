@@ -21,7 +21,7 @@ function mountViews(data, onQuote) {
     : mountCustomView(document.querySelector('#custom'), custom, {
         onSelect: select, onAction: requestAction, onQuote, confirmCall,
       });
-  let visible, baseRows, keys;
+  let visible, baseRows;
   let selectedKey = null;
   let pending;
 
@@ -105,11 +105,11 @@ function mountViews(data, onQuote) {
     for (const { key, radio } of visible) {
       if (radio) radio.checked = key === selectedKey;
     }
-    view.update(visible, selectedKey, data.preset && { baseRows, filterKeys: keys });
+    view.update(visible, selectedKey, data.preset && { baseRows, filterKeys: data.filterKeys });
   }
 
-  function filterKeys(next) {
-    keys = next;
+  function filterKeys(keys) {
+    data.filterKeys = keys;
     const keep = keys && new Set(keys);
     visible = keep ? baseRows.filter(row => keep.has(row.key)) : baseRows;
     updateSelection();
@@ -123,7 +123,7 @@ function mountViews(data, onQuote) {
 
   function filterRows() {
     visible = baseRows = visibleRows(rows, filters);
-    keys = null;
+    data.filterKeys = null;
     if (body) {
       body.replaceChildren(...visible.map(row => row.line));
       if (!visible.length) {

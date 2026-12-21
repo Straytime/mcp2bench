@@ -69,7 +69,7 @@ const page = {
   url: 'https://developers.openai.com/structured-outputs/', anchor: null,
 };
 
-async function docs(t) {
+async function docs(t, beforeSearch) {
   const fail = new Set();
   const error = { isError: true, content: [{ type: 'text', text: '暂不可用' }] };
   const requests = [];
@@ -77,8 +77,9 @@ async function docs(t) {
   const url = await startSource(t, mcp => {
     mcp.registerTool('search_openai_docs', {
       annotations, inputSchema: { query: z.string(), limit: z.number() },
-    }, args => {
+    }, async args => {
       requests.push(args);
+      await beforeSearch?.(args.query);
       if (fail.delete('search')) return error;
       const hits = args.query === 'MCP' ? [chapter, page] : args.query === 'empty' ? [] : [page];
       return { content: [{ type: 'text', text: JSON.stringify({ hits }) }] };
@@ -123,6 +124,33 @@ test('the Docs preset searches and loads the selected chapter in split and stack
     assert.match(find('.bench-list button').textContent, /Structured Outputs/);
     assert.equal(find('.bench-list small').textContent, page.url);
   }
+});
+
+test('a newer search replaces a pending one', async t => {
+  const first = Promise.withResolvers();
+  const { client, requests, searchPreset } = await docs(t, query => query === 'MCP' && first.promise);
+  const find = await save(t, client, searchPreset);
+  try {
+    find('input').value = 'MCP';
+    find('button').click();
+    await t.waitFor(() => assert.equal(requests[0].query, 'MCP'));
+    find('input').value = 'structured';
+    find('button').click();
+    await t.waitFor(() => assert.ok(find('.bench-list button:only-child')));
+  } finally {
+    first.resolve();
+  }
+  find('.bench-list button').click();
+  await t.waitFor(() => assert.equal(find('.bench-text').textContent, '# Structured Outputs'));
+});
+
+test('an independent button can submit an empty search input', async t => {
+  const { client, requests, searchPreset } = await docs(t);
+  searchPreset.calls.push({ ...searchPreset.calls[0], id: 'all' });
+  searchPreset.preset.children.push({ type: 'button', label: '显示全部', call: 'all' });
+  const find = await save(t, client, searchPreset);
+  find('[data-component=button] button').click();
+  await t.waitFor(() => assert.deepEqual(requests, [{ query: '', limit: 5 }]));
 });
 
 async function searchDocs(t, client, searchPreset, first = '.bench-list button') {
@@ -376,6 +404,23 @@ test('custom selection loads the same chapter and clears it when a filter hides 
   await t.waitFor(() => assert.equal(find('.bench-text').textContent, ''));
   assert.match(find('.bench-list button:only-child').textContent, /Structured/);
   assert.equal(requests.length, 2);
+});
+
+test('an undeclared call is reported next to the component that requested it', async t => {
+  const { client, requests } = await store(t);
+  const draft = structuredClone(lookup);
+  draft.preset.children.push({
+    type: 'custom', label: '快捷查询', html: '<button>查询</button>',
+    js: "document.querySelector('button').onclick = () => bench.call('stck')",
+  });
+  const find = await save(t, client, draft);
+  const frame = find('iframe').contentDocument;
+  await t.waitFor(() => assert.ok(frame.querySelector('button')));
+  frame.querySelector('button').click();
+  const alert = find('[data-component=custom] [role=alert]');
+  await t.waitFor(() => assert.equal(alert.hidden, false));
+  assert.match(alert.textContent, /快捷查询.*未声明.*stck/);
+  assert.deepEqual(requests, []);
 });
 
 test('a custom button updates text and typed options, then runs a declared call bound to those inputs', async t => {

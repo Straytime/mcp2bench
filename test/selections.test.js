@@ -240,6 +240,35 @@ test('pointing at an isolated component captures the inner button and leaves it 
   });
 });
 
+test('pointing at a paragraph retains the text inside a labelled article', async t => {
+  const preset = { type: 'custom', html: '<article aria-label="结果"><p>错误 #36</p></article>', js: 'void 0' };
+  const { find, custom, copySelection } = await openBuilds(t, { columns: undefined, preset });
+  await t.waitFor(() => assert.ok(custom.querySelector('p')));
+  custom.elementFromPoint = () => custom.querySelector('p');
+  find('#annotate-element').click();
+  find('iframe').parentElement.click();
+  await t.waitFor(() => assert.ok(find('#selection').value));
+  const { read } = await copySelection();
+  assert.equal((await read()).structuredContent.value, '错误 #36');
+});
+
+test('pointing at a checkbox shares its checked state', async t => {
+  const preset = { type: 'custom', html: '<input type="checkbox" aria-label="允许重试">', js: 'void 0' };
+  const { find, custom, copySelection } = await openBuilds(t, { columns: undefined, preset });
+  await t.waitFor(() => assert.ok(custom.querySelector('input')));
+  const input = custom.querySelector('input');
+  custom.elementFromPoint = () => input;
+  find('#annotate-element').click();
+  for (const [checked, state] of [[false, '未选中'], [true, '已选中']]) {
+    input.checked = checked;
+    find('iframe').parentElement.click();
+    await t.waitFor(() => assert.ok(find('#selection').value));
+    const { read } = await copySelection();
+    assert.equal((await read()).structuredContent.value, '允许重试 · ' + state);
+    find('#clear-selection').click();
+  }
+});
+
 test('an isolated component field shares its current value at the moment it is pointed at', async t => {
   const preset = { type: 'custom', label: '备注', html: '<input aria-label="构建说明">', js: 'void 0' };
   const { find, custom, copySelection } = await openBuilds(t, { columns: undefined, preset });
@@ -254,6 +283,24 @@ test('an isolated component field shares its current value at the moment it is p
   input.value = '已修复';
   const { read } = await copySelection();
   assert.equal((await read()).structuredContent.value, '构建说明 · 正在修复');
+});
+
+test('points distinguish unnamed components and repeated labels by position', async t => {
+  const children = [undefined, '结果', '结果'].map(label => ({ type: 'custom', label, html: '<p>完成</p>', js: 'void 0' }));
+  const { document, customs, find, copySelection } = await openBuilds(t, {
+    columns: undefined, preset: { type: 'stack', children },
+  });
+  const frames = document.querySelectorAll('iframe');
+  find('#annotate-element').click();
+  for (const [index, view] of customs.entries()) {
+    await t.waitFor(() => assert.ok(view.querySelector('p')));
+    view.elementFromPoint = () => view.querySelector('p');
+    frames[index].parentElement.click();
+    await t.waitFor(() => assert.ok(find('#selection').value));
+    const { read } = await copySelection();
+    assert.equal((await read()).structuredContent.label, ['自定义组件 1', '结果 2', '结果 3'][index]);
+    find('#clear-selection').click();
+  }
 });
 
 test('an isolated component excerpt keeps its original words and title when copied with a note', async t => {
