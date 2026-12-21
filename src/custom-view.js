@@ -49,6 +49,14 @@ export function mountCustomView(container, custom, {
     }
   };
   const css = document.querySelector('#bench-style').textContent;
+  if (component) frame.inspect = message => new Promise(resolve => {
+    const { port1: reply, port2: transfer } = new MessageChannel();
+    reply.onmessage = ({ data }) => {
+      reply.close();
+      resolve(data);
+    };
+    port1.postMessage(message, [transfer]);
+  });
   frame.addEventListener('load', () => {
     frame.contentWindow.postMessage({ custom, css }, '*', [port2]);
   }, { once: true });

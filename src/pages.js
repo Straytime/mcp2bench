@@ -288,7 +288,7 @@ function page(title, body, showHome = false) {
   #crop-preview { max-width: 100%; max-height: min(8rem, 20vh); border: 1px solid var(--line); border-radius: 4px; }
   [data-annotation-mode=region] { touch-action: none; user-select: none; cursor: crosshair; }
   [data-annotation-mode=region] :is(a, input, select, button) { cursor: inherit; }
-  :is([data-annotation-mode=element], [data-annotation-mode=region]) #custom iframe { pointer-events: none; }
+  :is([data-annotation-mode=element], [data-annotation-mode=region]) iframe { pointer-events: none; }
   [data-annotation-mode=element] .row-picker { display: table-cell; }
   [data-annotation-mode=element] :is([data-annotation-target], [data-component], a, input, select, textarea, button) { cursor: crosshair; }
   [data-annotation-hover] { outline: 2px dashed var(--accent); outline-offset: -2px; }

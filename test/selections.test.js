@@ -210,6 +210,72 @@ test('empty selections leave the draft intact, and replacing or clearing an exce
   assert.equal(question.value, '怎么理解？');
 });
 
+const components = { type: 'stack', children: [
+  { type: 'table', fields: [{ label: '分支', path: '/branch' }] },
+  { type: 'custom', label: '构建耗时', html: '<button aria-label="main 分支 · 120 秒"><span>120</span></button>',
+    js: "document.querySelector('button').onclick = event => event.currentTarget.textContent = '已筛选'" },
+] };
+
+test('pointing at an isolated component captures the inner button and leaves it usable on exit', async t => {
+  const { document, find, custom, copySelection } = await openBuilds(t, { columns: undefined, preset: components }, '?branch=main');
+  await t.waitFor(() => assert.ok(custom.querySelector('button')));
+  const frame = find('iframe');
+  const { DOMRect, MouseEvent } = document.defaultView;
+  frame.getBoundingClientRect = () => new DOMRect(90, 30, 150, 100);
+  custom.elementFromPoint = (x, y) => x === 12 && y === 5 ? custom.querySelector('span') : null;
+  find('#annotate-element').click();
+  frame.parentElement.click();
+  await t.waitFor(() => assert.equal(find('#annotation-hint').getAttribute('role'), 'alert'));
+  frame.parentElement.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 102, clientY: 35 }));
+  await t.waitFor(() => assert.match(find('#selection').value, /构建耗时.*main 分支 · 120 秒/));
+  assert.equal(find('#annotation-hint').getAttribute('role'), 'status');
+  assert.equal(custom.querySelector('button').textContent, '120');
+  find('#cancel-annotation').click();
+  custom.querySelector('button').click();
+  assert.equal(custom.querySelector('button').textContent, '已筛选');
+  const { read } = await copySelection();
+  assert.deepEqual((await read()).structuredContent, {
+    workbench: 'build-duration', type: 'component', component: 'custom',
+    label: '构建耗时', value: 'main 分支 · 120 秒', filters: { branch: 'main' },
+  });
+});
+
+test('an isolated component field shares its current value at the moment it is pointed at', async t => {
+  const preset = { type: 'custom', label: '备注', html: '<input aria-label="构建说明">', js: 'void 0' };
+  const { find, custom, copySelection } = await openBuilds(t, { columns: undefined, preset });
+  await t.waitFor(() => assert.ok(custom.querySelector('input')));
+  const input = custom.querySelector('input');
+  input.value = '正在修复';
+  custom.elementFromPoint = () => input;
+  find('#annotate-element').click();
+  find('iframe').parentElement.click();
+  await t.waitFor(() => assert.match(find('#selection').value, /构建说明.*正在修复/));
+  find('#cancel-annotation').click();
+  input.value = '已修复';
+  const { read } = await copySelection();
+  assert.equal((await read()).structuredContent.value, '构建说明 · 正在修复');
+});
+
+test('an isolated component excerpt keeps its original words and title when copied with a note', async t => {
+  const preview = { type: 'custom', label: '说明预览', html: '<p>开头  缺少 &lt;文件&gt;\n请重试  结尾</p>', js: 'void 0' };
+  const preset = { type: 'stack', children: [...components.children, preview] };
+  const { document, customs: [, view], find, copySelection } = await openBuilds(t, { columns: undefined, preset });
+  await t.waitFor(() => assert.ok(view.querySelector('p')));
+  document.querySelectorAll('iframe')[1].focus();
+  const node = view.querySelector('p').firstChild;
+  view.getSelection().setBaseAndExtent(node, 2, node, node.length - 2);
+  find('#annotate-quote').click();
+  const text = '  缺少 <文件>\n请重试  ';
+  await t.waitFor(() => assert.ok(find('#selection').value.includes(text)));
+  node.textContent = '已更正';
+  find('#question').value = '如何解决？';
+  const { clipboard, read } = await copySelection();
+  assert.ok(clipboard.endsWith('如何解决？'));
+  assert.deepEqual((await read()).structuredContent, {
+    workbench: 'build-duration', type: 'quote', title: '说明预览', text,
+  });
+});
+
 function drag(document, start, end) {
   const window = document.defaultView;
   const content = document.querySelector('#workbench-content');
@@ -226,9 +292,11 @@ function drag(document, start, end) {
 
 function simulateCanvas(window, host) {
   // JSDOM has no layout or rasterizer. Exercise MCP delivery using a PNG from its browser boundary.
-  window.MessageChannel = class {
-    port1 = { close() {} };
-    port2 = { close() {}, postMessage: () => queueMicrotask(() => this.port1.onmessage()) };
+  window.MessageChannel = class extends MessageChannel {
+    constructor() {
+      super();
+      this.port1.addEventListener('message', () => this.port1.close(), { once: true });
+    }
   };
   window.CSSStyleDeclaration.prototype[Symbol.iterator] = Array.prototype[Symbol.iterator];
   window.CSS = { supports: () => false };
@@ -241,7 +309,10 @@ function simulateCanvas(window, host) {
     Object.defineProperties(this, { naturalWidth: { value: Number(width) }, naturalHeight: { value: Number(height) } });
   };
   window.HTMLCanvasElement.prototype.getContext = () => ({
-    drawImage() {}, fillRect() {}, save() {}, restore() {}, setTransform() {},
+    drawImage(image, x, y) {
+      if (image instanceof MessagePort) host.frameAt = [x, y];
+    },
+    fillRect() {}, save() {}, restore() {}, setTransform() {},
   });
   window.HTMLCanvasElement.prototype.toDataURL = function () {
     host.cropSize = [this.width, this.height];
@@ -265,6 +336,46 @@ test('a reverse drag clips to the workbench and shares the exact preview PNG thr
   find('#clear-selection').click();
   assert.equal(preview.hidden, true);
   assert.equal(preview.hasAttribute('src'), false);
+});
+
+test('a crop spanning the table and an isolated component shares just the selected rectangle', async t => {
+  const { document, find, custom, copySelection } = await openBuilds(t, { columns: undefined, preset: components });
+  await t.waitFor(() => assert.ok(custom.querySelector('button')));
+  const window = document.defaultView;
+  const canvas = {};
+  simulateCanvas(window, canvas);
+  simulateCanvas(custom.defaultView, {});
+  // Node has no ImageBitmap. MessagePort is likewise transferable and closable.
+  custom.defaultView.createImageBitmap = async () => new MessageChannel().port1;
+  find('iframe').getBoundingClientRect = () => new window.DOMRect(90.125, 30.25 - window.scrollY, 150, 100);
+  find('#annotate-region').click();
+  drag(document, [50, 35], [145, 80]);
+  window.scrollY = 32; // Chrome can move the viewport as it renders the preview.
+  const preview = find('#crop-preview');
+  await t.waitFor(() => assert.ok(preview.src, find('#annotation-hint').textContent));
+  assert.deepEqual(canvas, { cropSize: [95, 45], frameAt: [40, -5] });
+  const { read } = await copySelection();
+  assert.deepEqual((await read()).content, [{ type: 'image', mimeType: 'image/png', data: preview.src.split(',')[1] }]);
+});
+
+test('a failed isolated component capture preserves the previous selection and note', async t => {
+  const { document, find, custom, copySelection } = await openBuilds(t, { columns: undefined, preset: components });
+  await t.waitFor(() => assert.ok(custom.querySelector('button')));
+  const window = document.defaultView;
+  simulateCanvas(window, {});
+  simulateCanvas(custom.defaultView, {});
+  find('iframe').getBoundingClientRect = () => new window.DOMRect(90, 30, 150, 100);
+  find('#annotate-element').click();
+  find('tbody tr').click();
+  find('#question').value = '原问题';
+  find('#annotate-region').click();
+  drag(document, [50, 35], [95, 80]);
+  await t.waitFor(() => assert.equal(find('#annotation-hint').getAttribute('role'), 'alert'));
+  assert.match(find('#annotation-hint').textContent, /保留/);
+  assert.equal(find('#crop-preview').hidden, true);
+  const { clipboard, read } = await copySelection();
+  assert.ok(clipboard.endsWith('原问题'));
+  assert.equal((await read()).structuredContent.component, 'table');
 });
 
 test('a crop touching an isolated view asks for point selection instead of sharing missing pixels', async t => {

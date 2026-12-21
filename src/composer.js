@@ -24,14 +24,19 @@ export function mountComposer(data) {
   const draft = mountDraft(data, refresh);
   const excerpt = form.querySelector('#annotate-quote');
   excerpt?.addEventListener('mousedown', event => event.preventDefault());
-  excerpt?.addEventListener('click', () => {
-    const selection = document.getSelection();
-    const section = selection.anchorNode?.parentElement?.closest('[data-component]');
-    if (!section?.contains(selection.focusNode) || !selection.toString().trim()) {
-      announce(status, '请先在工作台中选中要摘录的文字。', 'alert');
-      return;
+  excerpt?.addEventListener('click', async () => {
+    const frame = document.activeElement;
+    if (frame?.inspect) {
+      const text = await frame.inspect({ type: 'quote' });
+      if (text?.trim()) return draft.quote(text, { title: frame.title });
+    } else {
+      const selection = document.getSelection();
+      const section = selection.anchorNode?.parentElement?.closest('[data-component]');
+      if (section?.contains(selection.focusNode) && selection.toString().trim()) {
+        return draft.quote(selection.toString(), section.quoteContext ?? { title: section.querySelector(':scope > h2')?.textContent });
+      }
     }
-    draft.quote(selection.toString(), section.quoteContext ?? { title: section.querySelector(':scope > h2')?.textContent });
+    announce(status, '请先在工作台中选中要摘录的文字。', 'alert');
   });
 
   function setBusy(busy) {
