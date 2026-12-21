@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { openWorkbenchPage } from './workbench-page.js';
-import { call, startRunner, startSource } from './helpers.js';
+import { assertInvalidWorkbench, call, startBuilds, startRunner } from './helpers.js';
 
 const fields = [{ label: '分支', path: '/branch' }, { label: '结果', path: '/status' }];
 const workbench = {
@@ -11,18 +11,11 @@ const workbench = {
   preset: { type: 'list', label: '最近构建', fields },
 };
 
-async function builds(t) {
-  const records = [
+function builds(t) {
+  return startBuilds(t, [
     { id: 42, branch: 'main', status: '成功', log: '完毕' },
     { id: 43, branch: 'release', status: '失败', log: '找不到文件' },
-  ];
-  const url = await startSource(t, mcp => {
-    mcp.registerTool('list_builds', { annotations: { readOnlyHint: true } }, () => ({
-      content: [{ type: 'text', text: JSON.stringify(records) }],
-    }));
-  });
-  const { client } = await startRunner(t, { sources: { ci: { url } } });
-  return { client, records };
+  ]);
 }
 
 test('an agent can preview a preset list, save its definition and reopen with fresh records', async t => {
@@ -81,6 +74,18 @@ test('selecting a build updates all its details, status and text, and keeps focu
   assert.match(document.querySelector('section').textContent, /运行结果.*找不到文件/s);
   document.querySelector('#clear').click();
   assert.doesNotMatch(detail.textContent, /release/);
+});
+
+test('a missing optional field can use its fallback on every build', async t => {
+  const { client } = await builds(t);
+  const preset = { type: 'stack', children: [
+    workbench.preset, { type: 'text', bind: { selected: '/summary', fallback: '暂无摘要' } },
+  ] };
+  const preview = await call(client, 'preview_workbench_draft', { workbench: { ...workbench, preset } });
+  assert.equal(preview.isError, undefined, preview.content[0].text);
+  const { document } = await openWorkbenchPage(t, await save(client, preset));
+  document.querySelector('.bench-list button').click();
+  assert.equal(document.querySelector('.bench-text').textContent, '暂无摘要');
 });
 
 test('arrow keys switch tabs without losing the selected build', async t => {
@@ -145,11 +150,7 @@ test('preview and save locate invalid components and references without replacin
     [{ columns: fields }, /preset.*columns/],
     [{ custom: { html: '<p>hi</p>', js: 'void 0' } }, /preset.*custom/],
   ]) {
-    for (const tool of ['preview_workbench_draft', 'save_workbench']) {
-      const invalid = await call(client, tool, { workbench: { ...workbench, ...change } });
-      assert.equal(invalid.isError, true, invalid.content[0].text);
-      assert.match(invalid.content[0].text, diagnostic);
-    }
+    await assertInvalidWorkbench(client, { ...workbench, ...change }, diagnostic);
   }
   const saved = await call(client, 'get_workbench', { id: workbench.id });
   assert.deepEqual(saved.structuredContent.workbench.preset, split);

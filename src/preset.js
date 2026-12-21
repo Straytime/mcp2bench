@@ -46,8 +46,9 @@ function listItem({ key, record }, fields, onSelect) {
   const item = element('button');
   item.type = 'button';
   item.dataset.key = key;
-  const [title, ...meta] = fields.map(field => display(readPointer(record, field.path)));
-  item.append(element('strong', title));
+  const [title, ...values] = fields.map(field => readPointer(record, field.path));
+  const meta = values.filter(value => value != null && value !== '').map(display);
+  item.append(element('strong', display(title)));
   if (meta.length) item.append(element('small', meta.join(' · ')));
   item.onclick = () => onSelect(key);
   return item;
@@ -60,11 +61,10 @@ function tableRow({ key, record }, fields, onSelect, group) {
   radio.type = 'radio';
   radio.name = group;
   radio.setAttribute('aria-label', '选择 ' + key);
-  radio.onchange = () => onSelect(key);
   row.insertCell().append(radio);
   for (const field of fields) row.insertCell().append(fieldValue(record, field));
   row.onclick = event => {
-    if (!event.target.closest('a, input')) onSelect(key);
+    if (!event.target.closest('a')) onSelect(key);
   };
   return row;
 }
@@ -84,7 +84,7 @@ function recordsView(section, { type, fields }, onSelect, group) {
     wrapper.className = 'bench-list';
   }
 
-  let previous;
+  let previous, previousSelection;
   return (rows, selected, loaded = true) => {
     if (rows !== previous) {
       previous = section.rows = rows;
@@ -102,12 +102,21 @@ function recordsView(section, { type, fields }, onSelect, group) {
       const active = item.dataset.key === selected?.key;
       if (type === 'table') item.querySelector('input').checked = active;
       else item.setAttribute('aria-pressed', active);
+      if (active && selected !== previousSelection) {
+        item.scrollIntoView?.({ block: 'nearest', inline: 'nearest', container: 'nearest' });
+      }
     }
+    previousSelection = selected;
   };
 }
 
 export function mountPreset(container, data, { onSelect, replaceRows, confirmCall }) {
   const { preset, calls = [] } = data;
+  const callsById = new Map(calls.map(call => [call.id, call]));
+  const selectionReads = new Set();
+  for (const { id, access, inputArgs } of calls) {
+    if (access === 'read' && Object.values(inputArgs ?? {}).some(ref => ref.selected !== undefined)) selectionReads.add(id);
+  }
   const updates = [];
   const inputs = new Map();
   const required = new Set();
@@ -127,6 +136,13 @@ export function mountPreset(container, data, { onSelect, replaceRows, confirmCal
     return value == null && 'fallback' in ref ? ref.fallback : value;
   }
 
+  function displayRecord(section, from) {
+    section.row = !from || selectionReads.has(from) ? selected : undefined;
+    if (!from) return selected?.record;
+    const result = results.get(from);
+    return result?.error?.result ?? result?.value;
+  }
+
   function bindings(refs) {
     return Object.fromEntries(Object.entries(refs).map(([name, ref]) => [name, resolve(ref)]));
   }
@@ -137,7 +153,7 @@ export function mountPreset(container, data, { onSelect, replaceRows, confirmCal
   }
 
   async function run(id) {
-    const call = calls.find(call => call.id === id);
+    const call = callsById.get(id);
     const request = { inputs: bindings(call.inputArgs ?? {}), pending: true };
     results.set(id, request);
     const listing = collection?.from === id;
@@ -166,7 +182,7 @@ export function mountPreset(container, data, { onSelect, replaceRows, confirmCal
   }
 
   function feedback(section, id, pending) {
-    const { receipt } = calls.find(call => call.id === id);
+    const { receipt } = callsById.get(id);
     const message = element('div');
     section.append(message);
     updates.push(() => {
@@ -247,7 +263,7 @@ export function mountPreset(container, data, { onSelect, replaceRows, confirmCal
       button.onclick = () => run(component.call);
       section.append(button);
       feedback(section, component.call, '正在处理…');
-      const call = calls.find(call => call.id === component.call);
+      const call = callsById.get(component.call);
       const args = Object.values(call.inputArgs ?? {});
       updates.push(() => {
         button.disabled = locked(call.id) || args.some(ref =>
@@ -281,6 +297,7 @@ export function mountPreset(container, data, { onSelect, replaceRows, confirmCal
       section.append(tabs);
     } else if (type === 'list' || type === 'table') {
       collection = component;
+      if (component.onSelect) selectionReads.add(component.onSelect);
       const select = key => {
         onSelect(key);
         if (component.onSelect) run(component.onSelect);
@@ -294,8 +311,8 @@ export function mountPreset(container, data, { onSelect, replaceRows, confirmCal
       const detail = element('dl');
       detail.className = 'bench-detail';
       section.append(message, detail);
-      updates.push((rows, selected) => {
-        const record = from ? results.get(from)?.value : selected?.record;
+      updates.push(() => {
+        const record = displayRecord(section, from);
         message.hidden = record !== undefined;
         detail.replaceChildren();
         if (record === undefined) return;
@@ -312,10 +329,14 @@ export function mountPreset(container, data, { onSelect, replaceRows, confirmCal
       section.append(text);
       if (component.bind) {
         section.className = 'bench-bound';
-        updates.push(() => { text.textContent = display(resolve(component.bind)); });
+        const { bind } = component;
+        updates.push(() => {
+          if (bind.selected !== undefined || selectionReads.has(bind.result ?? bind.submitted)) section.row = selected;
+          text.textContent = display(resolve(bind));
+        });
       }
-      if (path !== undefined) updates.push((rows, selected) => {
-        const record = from ? results.get(from)?.value : selected?.record;
+      if (path !== undefined) updates.push(() => {
+        const record = displayRecord(section, from);
         if (component.quote) section.quoteContext = bindings(component.quote);
         text.textContent = record === undefined ? '' : display(readPointer(record, path));
       });
@@ -326,7 +347,9 @@ export function mountPreset(container, data, { onSelect, replaceRows, confirmCal
   container.append(render(preset));
   return {
     update(visible, selectedKey) {
-      if (selected?.key !== selectedKey && collection?.onSelect) results.delete(collection.onSelect);
+      if (selected?.key !== selectedKey) {
+        for (const id of selectionReads) results.delete(id);
+      }
       rows = visible;
       selected = rows.find(row => row.key === selectedKey);
       refresh();

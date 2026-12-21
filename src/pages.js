@@ -40,7 +40,7 @@ export async function workbenchPage({ id, title, query, queries, rowKey, columns
         return `<tr>${radio}${data}${actions.length ? actionCell(id, key, actions, custom) : ''}</tr>`;
       }).join('')
     : `<tr><td colspan="${columnCount}">暂无记录</td></tr>`;
-  const form = controls.length || (interactive && (query || queries)) ? filterForm(controls, interactive, codexTarget && searchParams.get('_codex')) : '';
+  const form = controls.length || preset || (custom && (query || queries)) ? filterForm(controls, interactive, codexTarget && searchParams.get('_codex')) : '';
   const table = columns.length ? `<div class="table-scroll"><table><thead><tr>${selectionHeading}${headings}${actionHeading}</tr></thead><tbody>${body}</tbody></table></div>` : '';
   const data = {
     id, columns, filters, custom, preset, calls: preset ? calls : undefined, actions: custom ? allActions : undefined,
@@ -250,6 +250,7 @@ function page(title, body, showHome = false) {
   li { margin-block: 0.6rem; }
   .filters { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; margin-bottom: 1rem; }
   .filters label { max-width: 100%; }
+  .filters:not(:has(label)):has(#count:empty) { display: none; }
   #count { margin-left: auto; }
   .views { display: grid; gap: 1rem; min-height: 20rem; }
   @media (min-width: 54rem) {

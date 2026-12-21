@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { z } from 'zod';
-import { call, copySelection, startRunner, startSource } from './helpers.js';
+import { assertInvalidWorkbench, call, copySelection, startRunner, startSource } from './helpers.js';
 import { openWorkbenchPage } from './workbench-page.js';
 
 async function save(t, client, workbench) {
@@ -25,7 +25,7 @@ const lookup = {
   ] },
 };
 
-async function store(t) {
+async function store(t, failure) {
   const requests = [];
   const url = await startSource(t, mcp => {
     mcp.registerTool('lookup', {
@@ -39,7 +39,7 @@ async function store(t) {
       inputSchema: { units: z.number() },
     }, args => {
       requests.push(args);
-      return {
+      return failure ?? {
         structuredContent: { accepted: false, url: 'https://example.com/check' },
         content: [{ type: 'text', text: '超出预留限额' }],
       };
@@ -121,7 +121,49 @@ test('the Docs preset searches and loads the selected chapter in split and stack
     assert.equal(find('dd a'), null);
     await t.waitFor(() => assert.ok(find('.bench-list button:only-child')));
     assert.match(find('.bench-list button').textContent, /Structured Outputs/);
+    assert.equal(find('.bench-list small').textContent, page.url);
   }
+});
+
+async function searchDocs(t, client, searchPreset, first = '.bench-list button') {
+  const find = await save(t, client, searchPreset);
+  find('input').value = 'MCP';
+  find('button').click();
+  await t.waitFor(() => assert.ok(find(first)));
+  return find;
+}
+
+test('users can clear the selected chapter without repeating a search or losing results', async t => {
+  const { client, requests, searchPreset } = await docs(t);
+  const find = await searchDocs(t, client, searchPreset);
+  find('.bench-list button').click();
+  await t.waitFor(() => assert.match(find('.bench-text').textContent, /HTTP/));
+  const clear = find('input').ownerDocument.querySelector('#clear');
+  assert.equal(clear.hidden, false);
+  clear.click();
+  assert.equal(clear.hidden, true);
+  assert.equal(find('.bench-list [aria-pressed=true]'), null);
+  assert.match(find('.bench-list').textContent, /Transport.*Structured/);
+  assert.equal(find('.bench-text').textContent, '');
+  assert.equal(requests.length, 2);
+});
+
+test('manually loaded text clears when selecting another result or starting a new search', async t => {
+  const { client, searchPreset } = await docs(t);
+  const [list, details] = searchPreset.preset.children[1].children;
+  details.children.unshift({ type: 'button', label: '读取', call: list.onSelect });
+  delete list.onSelect;
+  const find = await searchDocs(t, client, searchPreset);
+  const read = find('[data-component=button] button');
+  find('.bench-list button').click();
+  read.click();
+  await t.waitFor(() => assert.match(find('.bench-text').textContent, /HTTP/));
+  find('.bench-list button:last-child').click();
+  assert.equal(find('.bench-text').textContent, '');
+  read.click();
+  await t.waitFor(() => assert.match(find('.bench-text').textContent, /Structured/));
+  find('button').click();
+  assert.equal(find('.bench-text').textContent, '');
 });
 
 test('search and chapter failures clear earlier content, allow a retry, and differ from an empty result', async t => {
@@ -152,6 +194,19 @@ test('search and chapter failures clear earlier content, allow a retry, and diff
   submit.click();
   await t.waitFor(() => assert.match(find('.bench-list').textContent, /暂无记录/));
   assert.equal(find('[role=alert]'), null);
+});
+
+test('the selected table radio retries a failed read', async t => {
+  const { client, fail, searchPreset } = await docs(t);
+  searchPreset.preset.children[1].children[0].type = 'table';
+  const find = await searchDocs(t, client, searchPreset, 'tbody input');
+  fail.add('detail');
+  const first = find('tbody input');
+  first.click();
+  await t.waitFor(() => assert.match(find('[role=alert]').textContent, /暂不可用/));
+  assert.ok(first.checked);
+  first.click();
+  await t.waitFor(() => assert.match(find('.bench-text').textContent, /HTTP/));
 });
 
 test('a write uses a numeric result, asks every time, and exposes the whole receipt without inferring success', async t => {
@@ -190,6 +245,35 @@ test('a write uses a numeric result, asks every time, and exposes the whole rece
   assert.equal(find('input').value, '螺母');
 });
 
+test('a partial failure shows the raw receipt without enabling calls that depend on success', async t => {
+  const { client } = await store(t, {
+    isError: true, content: [{ type: 'text', text: '部分商品缺货' }],
+    structuredContent: { completed: [12], rejected: [15] },
+  });
+  const reserve = { id: 'reserve', source: 'store', tool: 'reserve', access: 'write', raw: true };
+  const find = await save(t, client, {
+    id: 'partial', title: '预留库存',
+    calls: [
+      { ...reserve, args: { units: 27 } },
+      { ...reserve, id: 'retry', inputArgs: { units: { result: 'reserve', path: '/structuredContent/rejected/0' } } },
+    ],
+    preset: { type: 'stack', children: [
+      { type: 'button', label: '预留', call: 'reserve' },
+      { type: 'detail', from: 'reserve', fields: [
+        { label: '已完成', path: '/structuredContent/completed' },
+        { label: '已拒绝', path: '/structuredContent/rejected' },
+      ] },
+      { type: 'button', label: '重试', call: 'retry' },
+    ] },
+  });
+  const submit = find('button');
+  submit.click();
+  submit.ownerDocument.querySelector('dialog [type=submit]').click();
+  await t.waitFor(() => assert.match(find('[role=alert]').textContent, /调用失败.*部分商品缺货/));
+  assert.match(find('dl').textContent, /已完成.*12.*已拒绝.*15/);
+  assert.ok(find('[data-component=button]:last-child button').disabled);
+});
+
 test('preview and save identify broken input, selection, result and call references before execution', async t => {
   const { client, requests } = await store(t);
   for (const [change, expected] of [
@@ -208,11 +292,7 @@ test('preview and save identify broken input, selection, result and call referen
   ]) {
     const workbench = structuredClone(lookup);
     change(workbench);
-    for (const tool of ['preview_workbench_draft', 'save_workbench']) {
-      const result = await call(client, tool, { workbench });
-      assert.equal(result.isError, true, result.content[0].text);
-      assert.match(result.content[0].text, expected);
-    }
+    await assertInvalidWorkbench(client, workbench, expected);
   }
   assert.deepEqual(requests, []);
 });

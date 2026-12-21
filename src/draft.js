@@ -120,7 +120,7 @@ export function mountDraft(data, onChange) {
     if (pick.disabled) return;
     if (section) {
       const key = highlight.dataset.key;
-      const row = key === undefined ? data.current : (section.rows ?? data.rows).find(row => row.key === key);
+      const row = key === undefined ? section.row : section.rows.find(row => row.key === key);
       const label = section.querySelector(':scope > h2')?.textContent;
       const value = Array.from(highlight.children).filter(node => node.tagName !== 'H2')
         .map(visibleContent).filter(Boolean).join('\n');

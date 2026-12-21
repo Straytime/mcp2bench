@@ -9,7 +9,7 @@ import { guide } from './design.js';
 import { actionPage, homePage, messagePage, sourceConnectionPage, workbenchPage } from './pages.js';
 import { sourceConnectionPath, sourceConnectionRequest, sourceEndpoint } from './source-connections.js';
 import { createSources, sourceReference } from './sources.js';
-import { createWorkbenchStore, identifier, previewWorkbench, readTable, runCall, runRowAction, workbenchSchema } from './workbenches.js';
+import { createWorkbenchStore, identifier, previewWorkbench, publicRows, readTable, runCall, runRowAction, workbenchSchema } from './workbenches.js';
 
 export async function createRunner({ dataDir = '.workbench', sourcesFile, env = process.env, cursorSdk } = {}) {
   const sources = await createSources(sourcesFile, env, dataDir, source =>
@@ -322,10 +322,11 @@ function createWorkbenchMcp({ sources, store, baseUrl, codex, selections }) {
   }));
   registerTool(mcp, 'open_workbench', 'Read current data from a saved workbench. Link to collaborationUrl when available, otherwise url.', { id: identifier }, async ({ id }, extra) => {
     const workbench = await load(id);
-    const { columns, filters, actions, rows } = await readTable(workbench, sources);
+    const table = await readTable(workbench, sources);
+    const { columns, filters, actions } = table;
     return {
       ...codex.connect(summary(workbench), extra), columns, filters, actions,
-      rows: rows.map(({ key, source, cells, record }) => ({ key, source, cells, ...((workbench.custom || workbench.preset) && { record }) })),
+      rows: publicRows(table, { includeSource: true }),
     };
   }, { format: webLink });
   return mcp;

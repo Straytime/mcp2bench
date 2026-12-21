@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { call, copySelection, startRunner, startSource } from './helpers.js';
+import { call, copySelection, startBuilds } from './helpers.js';
 import { openWorkbenchPage } from './workbench-page.js';
 
 const records = [
@@ -9,12 +9,7 @@ const records = [
 ];
 
 async function openBuilds(t) {
-  const url = await startSource(t, mcp => {
-    mcp.registerTool('list_builds', { annotations: { readOnlyHint: true } }, () => ({
-      content: [{ type: 'text', text: JSON.stringify(records) }],
-    }));
-  });
-  const { client } = await startRunner(t, { sources: { ci: { url } } });
+  const { client } = await startBuilds(t, records);
   const fields = [{ label: '分支', path: '/branch' }, { label: '结果', path: '/status' }];
   const workbench = {
     id: 'builds', title: '发布排查', query: { source: 'ci', tool: 'list_builds' }, rowKey: '/id',

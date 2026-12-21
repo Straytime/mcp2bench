@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { z } from 'zod';
-import { call, startRunner, startSource } from './helpers.js';
+import { assertInvalidWorkbench, call, copySelection, startRunner, startSource } from './helpers.js';
 import { openWorkbenchPage } from './workbench-page.js';
 
 const target = { owner: 'octo', repo: 'test' };
@@ -204,7 +204,7 @@ test('a lost comment reply in a stacked form preserves the issue and permits a m
 });
 
 test('a filtered failed build targets a different repository and its receipt retains the submitted source', async t => {
-  const { document, requests, find, button, review } = await github(t, 'buildPreset');
+  const { client, document, requests, find, button, review } = await github(t, 'buildPreset');
   assert.deepEqual(requests.at(-1), { name: 'actions_list', arguments: {
     owner: 'openai', repo: 'codex', method: 'list_workflow_runs', resource_id: 'blocking-ci.yml',
     workflow_runs_filter: { status: 'completed' }, perPage: 30,
@@ -237,6 +237,19 @@ test('a filtered failed build targets a different repository and its receipt ret
   button(read).click();
   await t.waitFor(() => assert.match(find('.bench-split').textContent, /远端标题/));
   assert.equal(requests.at(-1).arguments.issue_number, 42);
+
+  document.querySelector('#annotate-element').click();
+  for (const [element, expected] of [
+    [find('.bench-text'), source],
+    [find('[data-component=detail]:last-child dd'), '远端标题'],
+  ]) {
+    element.click();
+    const { read } = await copySelection(t, document, client);
+    const { structuredContent } = await read();
+    assert.ok(structuredContent.value.includes(expected));
+    assert.equal(structuredContent.rowKey, undefined);
+    assert.equal(structuredContent.record, undefined);
+  }
 });
 
 test('preview and save reject broken preview and receipt references before calling GitHub', async t => {
@@ -244,15 +257,13 @@ test('preview and save reject broken preview and receipt references before calli
   for (const [change, problem] of [
     [w => { w.preset.children[1].children[0].bind.input = 'unknown'; }, /unknown/],
     [w => { delete w.calls[0].receipt; }, /create.*receipt/],
+    [w => { w.preset.children[1].children.splice(3, 1); }, /create.*trigger/],
+    [w => { w.calls[0].inputArgs.title = { result: 'create', path: '/title' }; }, /create.*itself/],
     [w => { w.calls[0].receipt.linkPrefix = 'javascript:alert(1)'; }, /HTTP/],
   ]) {
     const workbench = structuredClone(issuePreset);
     change(workbench);
-    for (const tool of ['preview_workbench_draft', 'save_workbench']) {
-      const result = await call(client, tool, { workbench });
-      assert.equal(result.isError, true);
-      assert.match(result.content[0].text, problem);
-    }
+    await assertInvalidWorkbench(client, workbench, problem);
   }
   assert.deepEqual(requests, []);
 });

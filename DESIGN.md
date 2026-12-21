@@ -65,7 +65,9 @@ Each component has a `type` and optional `label`. Label all controls.
 Each entry in `calls` needs a unique `id`, `source`, `tool` and `access`
 (`"read"` or `"write"`). Each tool argument comes from either fixed `args`
 or a reference in `inputArgs`, for example `{ issue_number: { receipt: "create" } }`.
-Use the same references with `bind` for local previews. Calls expose
+Use the same references with `bind` for local previews. Each referenced
+call needs a `button`, `search` or `onSelect` trigger. An argument cannot
+reference its own call. Calls expose
 `structuredContent` when available, then parsed JSON or plain text, or
 `null` if the tool returns no text.
 
@@ -77,10 +79,16 @@ Use the same references with `bind` for local previews. Calls expose
 | `{ submitted: "search", name: "query" }` | Dynamic argument captured when the call began, independent of later edits. |
 | `{ receipt: "create" }` | Key extracted by an earlier write’s `receipt` rule. |
 
-A new search clears previous results and details. Loading, no records and
-errors have distinct messages. Retry a failed read with the same control.
+A new search clears previous results and details. Changing or clearing a
+selection discards reads triggered by `onSelect` or using `selected`
+arguments. Write receipts remain available. Loading, no records and errors
+have distinct messages. Retry a failed read with the same control.
 Buttons wait for their inputs. Each write requires review of the actual
 arguments. Cancelling keeps the draft. Retry a rejected step separately.
+
+If a tool reports a partial failure, use `raw: true` and show the returned
+fields through `from` on `detail`, `text` or `status`. A failed reply
+keeps the error visible and supplies no `result` or `receipt` binding.
 
 For a write that returns a key, declare `receipt` with `paths`, a `label`
 and a `missing` message. The first nonblank string or numeric key wins.
@@ -101,7 +109,7 @@ temporary reference via `read_workbench_selection` within ten minutes.
 ## Shared layout and style
 
 - The runner supplies the title, filters, navigation and a clear-selection
-  button when there are records. Put one short heading and the most
+  button when a record is selected. Put one short heading and the most
   useful comparison or next step at the top.
 - Keep `columns` for a table with a companion view. Omit `columns` for a full
   custom view. With `query` or `queries`, either layout needs a unique,

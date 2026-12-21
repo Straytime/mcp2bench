@@ -228,6 +228,12 @@ export async function readTable(workbench, sources) {
   return { id, title, columns, rows, ...(custom && { custom }), ...(preset && { preset }), ...(filters?.length && { filters }), ...(actions?.length && { actions }) };
 }
 
+export function publicRows({ rows, custom, preset }, { includeSource = false } = {}) {
+  return rows.map(({ key, source, cells, record }) => ({
+    key, ...(includeSource && { source }), cells, ...((custom || preset) && { record }),
+  }));
+}
+
 function checkControlTags(node) {
   const { tagName, sourceCodeLocation } = node;
   if (['button', 'label', 'select', 'textarea', 'form'].includes(tagName) && !sourceCodeLocation.endTag) {
@@ -275,20 +281,26 @@ function validatePreset({ preset, calls = [], query, queries }, rows) {
   function lookup(id) {
     const call = calls.find(call => call.id === id);
     if (!call) throw new Error(`Unknown preset call "${id}".`);
+    if (!parts.some(part => part.call === id || part.onSelect === id)) {
+      throw new Error(`Call "${id}" needs a button, search or onSelect trigger.`);
+    }
     return call;
   }
 
-  function checkField(label, path) {
+  function checkField(label, path, fallback) {
     if (!lists.length) throw new Error(`Preset "${label}" needs a list or table to select a record.`);
-    if (rows.length && rows.every(row => readPointer(row.record, path) === undefined)) {
+    if (fallback === undefined && rows.length && rows.every(row => readPointer(row.record, path) === undefined)) {
       throw new Error(`Preset "${label}" has no field at path "${path}".`);
     }
   }
 
-  function checkBindings(refs, label) {
+  function checkBindings(refs, label, call) {
     for (const ref of Object.values(refs ?? {})) {
+      if (call && [ref.result, ref.receipt, ref.submitted].includes(call.id)) {
+        throw new Error(`Call "${call.id}" cannot reference itself.`);
+      }
       if (ref.input && !inputs.has(ref.input)) throw new Error(`Unknown preset input "${ref.input}".`);
-      if (ref.selected !== undefined) checkField(label, ref.selected);
+      if (ref.selected !== undefined) checkField(label, ref.selected, ref.fallback);
       if (ref.result) lookup(ref.result);
       if (ref.receipt && !lookup(ref.receipt).receipt) throw new Error(`Call "${ref.receipt}" has no receipt binding.`);
       if (ref.submitted && !Object.hasOwn(lookup(ref.submitted).inputArgs ?? {}, ref.name)) {
@@ -297,7 +309,7 @@ function validatePreset({ preset, calls = [], query, queries }, rows) {
     }
   }
 
-  for (const call of calls) checkBindings(call.inputArgs, call.id);
+  for (const call of calls) checkBindings(call.inputArgs, call.id, call);
   for (const list of lists) {
     if (list.from ? query || queries : !query && !queries) {
       throw new Error('Use list or table "from" for call results, or query/queries for initial records.');
@@ -359,7 +371,7 @@ export async function previewWorkbench(workbench, sources) {
       }
     }
   }
-  return { ...table, rows: table.rows.map(({ key, cells, record }) => ({ key, cells, ...((workbench.custom || workbench.preset) && { record }) })) };
+  return { ...table, rows: publicRows(table) };
 }
 
 const callRequest = z.strictObject({
