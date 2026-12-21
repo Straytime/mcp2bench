@@ -18,6 +18,10 @@ function build(id, head_branch, conclusion = 'failure') {
   };
 }
 
+function forTestRepository(example) {
+  return JSON.parse(JSON.stringify(example).replaceAll('YOUR-OWNER', target.owner).replaceAll('YOUR-REPO', target.repo));
+}
+
 async function github(t, preset, {
   runs = [build(1, 'main'), build(2, 'main', 'success'), build(3, 'feature')],
   rejectComment = false, rejectRead = false, lost, layout, component, receipt = { id: '17590', url: issueUrl },
@@ -72,7 +76,7 @@ async function github(t, preset, {
   assert.ok(example, 'The guide should include ' + preset);
   if (layout) example.preset.type = layout;
   if (component) example.preset = { type: 'stack', children: [example.preset, component] };
-  const workbench = JSON.parse(JSON.stringify(example).replaceAll('YOUR-OWNER', target.owner).replaceAll('YOUR-REPO', target.repo));
+  const workbench = forTestRepository(example);
   const preview = await call(client, 'preview_workbench_draft', { workbench });
   assert.equal(preview.isError, undefined, preview.content[0].text);
   const saved = await call(client, 'save_workbench', { workbench });
@@ -95,7 +99,32 @@ async function github(t, preset, {
     dialog.querySelector(confirm ? '[type=submit]' : '[type=button]').click();
     return content;
   }
-  return { client, workbench, document, requests, find, field, fill, button, review };
+  return { client, workbench, opened: reopened.structuredContent, document, requests, find, field, fill, button, review };
+}
+
+for (const [original, section, api] of [
+  ['buildPreset', 'trendPreset', 'bench.filter'],
+  ['issuePreset', 'markdownPreset', 'bench.markdown'],
+]) {
+  test(`a host can adapt ${original} with ${section} at the same address without changing data or calls`, async t => {
+    const { client, opened, requests } = await github(t, original);
+    const { id } = opened;
+    const { workbench } = (await call(client, 'get_workbench', { id })).structuredContent;
+    const { design } = (await call(client, 'get_workbench_design', { section: 'design' })).structuredContent;
+    assert.ok(design.includes(api), 'The guide should explain ' + api);
+    const guide = await call(client, 'get_workbench_design', { section });
+    const variant = forTestRepository(guide.structuredContent[section]);
+    assert.notDeepEqual(variant.preset, workbench.preset);
+    workbench.preset = variant.preset;
+    assert.deepEqual(workbench, variant);
+    const preview = await call(client, 'preview_workbench_draft', { workbench });
+    assert.equal(preview.isError, undefined, preview.content[0].text);
+    const saved = await call(client, 'save_workbench', { workbench });
+    assert.equal(saved.structuredContent.url, opened.url);
+    assert.deepEqual((await call(client, 'get_workbench', { id })).structuredContent.workbench, workbench);
+    assert.deepEqual((await call(client, 'open_workbench', { id })).structuredContent, opened);
+    assert.ok(requests.every(request => request.name === 'actions_list'));
+  });
 }
 
 test('a blank form previews each edit locally without needing a selected record or a tool call', async t => {

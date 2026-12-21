@@ -233,7 +233,7 @@ test('a host can discover the preset guide and request one ready-to-use definiti
   const { tools } = await client.listTools();
   const guide = tools.find(tool => tool.name === 'get_workbench_design');
   const { design } = (await call(client, guide.name, { section: 'design' })).structuredContent;
-  for (const section of ['searchPreset', 'buildPreset', 'issuePreset']) {
+  for (const section of ['searchPreset', 'buildPreset', 'trendPreset', 'issuePreset', 'markdownPreset']) {
     assert.ok(design.includes(section), 'The guide should explain ' + section);
     assert.ok(guide.description.includes(section));
     const result = await call(client, guide.name, { section });

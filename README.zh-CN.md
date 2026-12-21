@@ -102,15 +102,25 @@ copilot --experimental --add-github-mcp-tool=list_issues \
 | --- | --- | --- |
 | `searchPreset` | `openai-docs` | 搜索文档、打开章节并摘录原文。 |
 | `buildPreset` | `github-builds` | [选择失败构建并创建排查单](#搭建-github-发布排查台)。 |
+| `trendPreset` | `github-builds` | 统计当前查询样本中的失败构建，按 UTC 日期展示七天趋势，点柱形筛选。 |
 | `issuePreset` | `github-issue-form` | [预览新 Issue 并按需追加评论](#从空白表单创建-github-issue-并追加评论)。 |
+| `markdownPreset` | `github-issue-form` | 本地实时预览 Markdown，提交时保留原文。 |
 
 在 `preset` 中把列表、表格与详情、正文、状态组合起来。控件可以横排、纵排，也可以放入网格、分栏、标签页或表单。固定查询用 `query` 或 `queries`，并提供唯一的 `rowKey`。搜索、选择和按钮按需触发的工具用 `calls` 声明。空白表单可以没有初始记录。预览和保存只执行固定查询。
 
 例如要把文档查阅台改成上下排列，用 `get_workbench` 读回定义，只把 `preset.children[1].type` 从 `split` 改成 `stack`。保留子组件、调用和 ID，预览、保存后用 `open_workbench` 重开原地址。输入、选择和调用结果仅在当前页面保留。
 
+### 给已有布局添加自定义组件
+
+两份 GitHub 改造范例沿用原工作台 ID。按下文保存两套原版示例后，可在 Cursor 本地工作区给 Agent 这条需求。
+
+> 用 `get_workbench` 读取 `github-builds` 和 `github-issue-form`。分别取 `get_workbench_design` 的 `trendPreset` 和 `markdownPreset`，在构建列表上方加趋势图，建单表单只替换正文预览。保留原 ID、查询、筛选、输入、调用和回执链接。分别预览、保存并重开原地址。GitHub 写入由我在网页确认。
+
+在 `preset` 的分栏、网格、标签页等布局中加入 `type: "custom"` 的组件，提供 `html`、`js` 和可选的 `css`。组件脚本在隔离环境中运行，沿用工作台样式，通过 `bench.subscribe` 获取记录、输入和结果。它可以选择记录、筛选列表、修改输入，也能用 `bench.call(id)` 触发已声明的调用。每次写入仍需单独确认。[组件接口](DESIGN.md#custom-components-inside-a-preset)
+
 ## 添加自定义视图
 
-需要图表、特殊计算或预置组件未提供的交互时，用 `custom` 单独搭台或配合 `columns` 使用。选择 `preset` 时，省略这两项。将 `section` 设为 `design` 可查看 [DESIGN.md](DESIGN.md)，设为 `css` 可查看两种视图已加载的共用样式。省略 `section` 则返回完整指南，包括图表示例 `example`、交互查询示例 `searchExample`、行操作示例 `actionExample` 和独立表单示例 `callExample`。
+顶层 `custom` 可单独搭台或与 `columns` 搭配，两种用法都省略 `preset`。将 `section` 设为 `design` 可查看 [DESIGN.md](DESIGN.md)，设为 `css` 可查看两种视图已加载的共用样式。省略 `section` 则返回完整指南，包括图表示例 `example`、交互查询示例 `searchExample`、行操作示例 `actionExample` 和独立表单示例 `callExample`。
 
 新脚本用 `calls` 声明工具，通过 `await bench.call(id, inputs)` 调用。独立表单只需 `id`、`title`、`custom` 和 `calls`。每项调用指定唯一的 `id`、来源 `source`、工具 `tool` 和用途 `access`（`"read"` 或 `"write"`）。固定参数放在 `args`，动态参数名列在 `inputArgs`。从草稿、所选记录、本地计算或上一步结果中取值，按声明的参数名传入，保留 JSON 类型。预览和保存时会校验声明，跳过脚本执行。
 
@@ -297,9 +307,9 @@ copilot --experimental --add-github-mcp-tool=list_issues \
 
 可以只发选区，也可以补充说明。
 
-- 「摘录选中文字」保留在同一预置组件内选中的原文和已配置的来源信息。
-- 「点选元素」会高亮预置组件、单元格、整行、表头、链接、筛选器或整个自定义视图。要带上自定义视图中的记录，请先选中记录，再点选视图。选区保留标注时的记录和筛选条件。
-- 「框选区域」只预览并分享矩形内的 PNG。隔离的自定义视图无法截图，请改用点选。
+- 「摘录选中文字」保留在同一预置组件或自定义组件内选中的原文和已配置的来源信息。
+- 「点选元素」可以点中图中的柱形而不触发筛选，也可以选择预置组件、单元格、整行、表头、链接、筛选器或整个自定义视图。要带上自定义视图中的记录，请先选中记录，再点选视图。选区保留标注时的记录和筛选条件。
+- 「框选区域」可以跨自定义组件和预置组件截图，只分享框内的 PNG。顶层自定义视图请用点选。
 
 再次点选或框选可换选。「清除选区」移除选区，按 Esc 退出标注并保留草稿。核对预览后再发送或复制。消息会附上临时引用，接入同一运行器的 Agent 可用 `read_workbench_selection` 读取选区内容或原始 PNG。引用在 10 分钟后或运行器重启时失效。
 
@@ -321,10 +331,12 @@ copilot --experimental --add-github-mcp-tool=list_issues \
 
 用 `node --test test/openai-docs.live.js` 联网验证公开 OpenAI 文档 MCP 的固定表格、预置查阅台和自定义查询示例。网页使用 jsdom，剪贴板由测试模拟。
 
-在 Cursor 本地工作区让 Agent 预览、保存并重开上面三套预置示例，分别在宽窄窗口检查独立网页。在 `searchPreset` 换词搜索、点开结果并摘录一段原文。将复制的问题粘贴到接入同一运行器的对话，请 Agent 用 `read_workbench_selection` 读回，逐项核对原文、标题、链接和提交时的搜索词。再试点选组件、框选截图和附注。只改布局后从原地址重新搜索。[完整查阅台验收步骤](docs/openai-docs-workbench.md)
+在 Cursor 本地工作区让 Agent 预览、保存并重开 `searchPreset`、`buildPreset` 和 `issuePreset`，分别在宽窄窗口检查独立网页。在 `searchPreset` 换词搜索、点开结果并摘录一段原文。将复制的问题粘贴到接入同一运行器的对话，请 Agent 用 `read_workbench_selection` 读回，逐项核对原文、标题、链接和提交时的搜索词。再试点选组件、框选截图和附注。只改布局后从原地址重新搜索。[完整查阅台验收步骤](docs/openai-docs-workbench.md)
 
-两套 GitHub 示例共用已授权的私有测试仓库，真实验收合计只创建两条 Issue 和一条评论。
+在 Cursor 按[局部改造示例](#给已有布局添加自定义组件)更新两张工作台，对比改造前后的 ID、查询、筛选、记录键和调用。在 Chrome 从原地址打开，分别检查宽窄布局。点选柱形且不触发筛选，摘录预览文字，跨趋势图和列表框选截图。复制引用后用 `read_workbench_selection` 逐项核对。
 
-1. 在 `buildPreset` 选择一条失败构建。第一次核对时取消，确认没有写入。再次核对目标、标题和来源链接，确认一次，读回 Issue 并与 GitHub 对照。
-2. 在 `issuePreset` 填写唯一标题、正文和评论，第一次核对时取消。确认草稿仍在，GitHub 中没有匹配的 Issue。确认创建一次。单独核对评论，检查目标仓库一致，数字参数 `issue_number` 与新 Issue 链接里的编号一致，再确认一次评论。
-3. 读回第二条 Issue。在 GitHub 逐字核对两条 Issue 及第二条下的唯一评论。也可分别用 `issue_read` 的 `get` 和 `get_comments` 核对。重启运行器，重开原地址，确认数量不变。
+使用已授权的私有测试仓库。本次改造验收只创建两条 Issue，不发评论。
+
+1. 在 `trendPreset` 按分支和事件筛选，切换日期再清除，检查列表、柱形和详情是否一致。选择一条失败构建，第一次核对时取消并确认没有写入。检查目标、标题和来源链接后确认创建一次。
+2. 在 `markdownPreset` 填写唯一标题和多行 Markdown 正文，评论留空。第一次核对时取消，确认草稿仍在且没有写入。核对原文后确认创建一次。
+3. 分别读回 Issue，与 GitHub 对照编号、标题和正文。检查构建链接和 Markdown 原文，包括换行。重启运行器后重开原地址，确认数量不变。
