@@ -258,8 +258,15 @@ function page(title, body, showHome = false) {
   .views .table-scroll { max-height: 65vh; }
   #custom iframe { display: block; width: 100%; height: 65vh; border: 0; }
   #custom [role=alert] { margin: 1rem; }
-  #preset .table-scroll { max-height: 52vh; }
+  #preset .table-scroll { max-height: 52vh; overflow-wrap: normal; }
   #preset tbody tr[data-key] { cursor: pointer; }
+  @media (width < 48rem) {
+    #preset .bench-split > :first-child :is(.bench-list, .table-scroll):has([aria-pressed=true], :checked) {
+      max-height: clamp(8rem, 18vh, 12rem);
+    }
+    .filters:has(+ #preset) label { display: flex; align-items: center; gap: .5rem; flex: 1 1 9rem; min-width: 0; }
+    .filters:has(+ #preset) select { flex: 1; min-width: 0; }
+  }
   .row-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
   #ask {
     position: sticky; bottom: var(--space); z-index: 1;
