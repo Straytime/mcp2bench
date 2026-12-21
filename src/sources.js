@@ -32,9 +32,15 @@ const noReplyMessages = [
   new McpError(ErrorCode.RequestTimeout, 'Request timed out').message,
 ];
 
-// Keep the source's error text when its structured details differ from the success schema.
-const writeResultSchema = CallToolResultSchema.transform(result =>
-  result.isError ? { ...result, structuredContent: undefined } : result);
+// Keep error details separate so the SDK only validates successful output against outputSchema.
+const toolResultSchema = CallToolResultSchema.transform(result =>
+  result.isError ? { isError: true, content: result.content, errorDetails: result.structuredContent } : result);
+
+function sourceError(source, error, detail = error.message) {
+  const wrapped = new Error(`Source "${sourceLabel(source)}": ${detail}`, { cause: error });
+  wrapped.rawResult = error.rawResult;
+  return wrapped;
+}
 
 const argsValidator = schema => new AjvJsonSchemaValidator().getValidator(schema);
 
@@ -85,7 +91,7 @@ export async function createSources(sourcesFile, env, dataDir, connectionUrl, cu
       const detail = [401, 403].includes(error.code)
         ? `HTTP ${error.code}. Check the configured Authorization header, token validity, and repository or service access.`
         : error.message;
-      throw new Error(`Source "${name}": ${detail}`);
+      throw sourceError(name, error, detail);
     }
   }
 
@@ -128,7 +134,7 @@ export async function createSources(sourcesFile, env, dataDir, connectionUrl, cu
       return await run(async (params, schema = CallToolResultSchema) =>
         schema.parse(await copilot.callTool(source, params)), tools);
     } catch (error) {
-      throw new Error(`Source "${sourceLabel(source)}": ${error.message}`, { cause: error });
+      throw sourceError(source, error);
     }
   }
 
@@ -284,53 +290,61 @@ export async function createSources(sourcesFile, env, dataDir, connectionUrl, cu
       }));
       return [...configured, ...await Promise.all((await connections.list()).map(describeConnection))];
     },
-    async read({ source, tool, args = {} }, inputs) {
+    async read({ source, tool, args = {} }, inputs, raw) {
       return withTool({ source, tool }, 'read', async (callTool, { inputSchema }) => {
         if (inputs !== undefined) {
           args = { ...args, ...inputs };
           const validation = argsValidator(inputSchema)(args);
           if (!validation.valid) throw new Error(`Invalid read arguments. ${validation.errorMessage}`);
         }
-        return unwrap(await callTool({ name: tool, arguments: args })) ?? null;
+        return unwrap(await callTool({ name: tool, arguments: args }, toolResultSchema), raw) ?? null;
       });
     },
     previewArgsValidator(access, binding) {
       return withTool(binding, access, (_, { inputSchema }) => {
-        const label = access === 'read' ? `Read "${binding.id}"` : `Action "${binding.label}"`;
+        const label = binding.access ? `Call "${binding.id}"`
+          : access === 'read' ? `Read "${binding.id}"` : `Action "${binding.label}"`;
         const { args = {}, rowArgs = {}, inputArgs = [] } = binding;
-        const bound = new Set(Object.keys(args));
-        for (const [field, names] of [['rowArgs', Object.keys(rowArgs)], ['inputArgs', inputArgs]]) {
+        const bound = new Set();
+        const fields = { args: Object.keys(args), rowArgs: Object.keys(rowArgs), inputArgs };
+        for (const [field, names] of Object.entries(fields)) {
           for (const name of names) {
             if (bound.has(name)) throw new Error(`${label} ${field}: "${name}" is already bound.`);
+            if (binding.access && inputSchema.additionalProperties === false &&
+                !inputSchema.patternProperties && !Object.hasOwn(inputSchema.properties ?? {}, name)) {
+              throw new Error(`${label} ${field}: unknown argument "${name}" for "${binding.tool}".`);
+            }
+            if (!binding.access && field === 'inputArgs' && !acceptsText(inputSchema.properties?.[name])) {
+              throw new Error(`${label} inputArgs: "${name}" must name a text argument of "${binding.tool}".`);
+            }
             bound.add(name);
-          }
-        }
-        for (const name of inputArgs) {
-          if (!acceptsText(inputSchema.properties?.[name])) {
-            throw new Error(`${label} inputArgs: "${name}" must name a text argument of "${binding.tool}".`);
           }
         }
         const missing = inputSchema.required?.find(name => !bound.has(name));
         if (missing) throw new Error(`${label} is missing required property '${missing}'.`);
-        // Required bindings are checked above. Preview can only validate values already available.
+        // Cross-field constraints need the complete call. Check fixed values independently until then.
+        if (binding.access && inputArgs.length) {
+          const { properties, patternProperties, additionalProperties, definitions, $defs } = inputSchema;
+          return argsValidator({ type: 'object', properties, patternProperties, additionalProperties, definitions, $defs });
+        }
         return argsValidator({ ...inputSchema, required: [] });
       });
     },
-    async write({ source, tool, args }) {
+    async write({ source, tool, args }, raw) {
       return withTool({ source, tool }, 'write', async (callTool, { inputSchema }) => {
         const validation = argsValidator(inputSchema)(args);
         if (!validation.valid) throw new Error(`Invalid action arguments. ${validation.errorMessage}`);
         let result;
         try {
-          result = await callTool({ name: tool, arguments: args }, writeResultSchema);
+          result = await callTool({ name: tool, arguments: args }, toolResultSchema);
         } catch (error) {
-          if (error instanceof SourceAuthorizationError || error instanceof CopilotRejection ||
+          if (authorizationRejection(error) || error instanceof SourceAuthorizationError || error instanceof CopilotRejection ||
               (error instanceof McpError && !noReplyMessages.includes(error.message))) {
             throw error;
           }
           return { status: 'no-reply' };
         }
-        return { status: 'received', value: unwrap(result) };
+        return { status: 'received', value: unwrap(result, raw) };
       });
     },
   };
@@ -375,13 +389,28 @@ async function discover(client) {
   return tools;
 }
 
-function unwrap(result) {
-  const text = result.content.filter(item => item.type === 'text').map(item => item.text).join('\n');
-  if (result.isError) throw new Error(text || 'The tool reported an error.');
+function withoutMetadata({ _meta, ...block }) {
+  if (block.type === 'resource') block.resource = withoutMetadata(block.resource);
+  return block;
+}
+
+function unwrap(result, raw = false) {
+  const texts = result.content.filter(item => item.type === 'text').map(item => item.text);
+  const text = texts.join('\n');
+  const rawResult = raw && {
+    content: result.content.map(withoutMetadata),
+    structuredContent: result.isError ? result.errorDetails : result.structuredContent,
+  };
+  if (result.isError) {
+    const error = new Error(text || 'The tool reported an error.');
+    if (raw) error.rawResult = rawResult;
+    throw error;
+  }
+  if (raw) return rawResult;
   if (result.structuredContent !== undefined) return result.structuredContent;
   try {
     return JSON.parse(text);
   } catch {
-    return text || undefined;
+    return texts.length ? text : undefined;
   }
 }

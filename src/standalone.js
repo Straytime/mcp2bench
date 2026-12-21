@@ -1,6 +1,6 @@
 import { mountComposer } from './composer.js';
 import { mountCustomView } from './custom-view.js';
-import { reviewAction, visibleRows } from './records.js';
+import { reviewAction, reviewCall, visibleRows } from './records.js';
 
 const data = JSON.parse(document.querySelector('#view-data').textContent);
 const composer = mountComposer(data);
@@ -16,10 +16,11 @@ function mountViews(data, onQuote) {
   const error = document.querySelector('#action-error');
   const form = dialog.querySelector('form');
   const view = mountCustomView(document.querySelector('#custom'), custom, {
-    onSelect: select, onAction: requestAction, onQuote,
+    onSelect: select, onAction: requestAction, onQuote, confirmCall,
   });
   let visible;
   let selectedKey = null;
+  let pending;
 
   function requestAction(actionId, inputs = {}) {
     if (dialog.open) return;
@@ -35,26 +36,54 @@ function mountViews(data, onQuote) {
       error.hidden = false;
       return;
     }
+    form.action = `/workbenches/${id}/actions/${review.id}?${new URLSearchParams({ row: review.key })}`;
+    form.elements.request.value = JSON.stringify({ review, inputs });
+    showReview(review, args);
+  }
+
+  async function confirmCall(id, inputs) {
+    const binding = data.writes?.find(call => call.id === id);
+    if (!binding) return;
+    if (dialog.open) throw new Error('请先完成当前核对。');
+    const review = reviewCall(binding, inputs);
+    showReview(review, review.args);
+    const confirmed = await new Promise(resolve => { pending = resolve; });
+    if (!confirmed) throw Object.assign(new Error('已取消写入。'), { code: 'cancelled' });
+    return review;
+  }
+
+  function showReview(review, args) {
     error.hidden = true;
-    dialog.querySelector('h2').textContent = review.label;
+    dialog.querySelector('h2').textContent = review.label ?? '确认写入';
     const source = typeof review.source === 'string' ? review.source : JSON.stringify(review.source);
-    dialog.querySelector('p').textContent = `记录 ${review.key} · ${source} / ${review.tool}`;
+    const row = review.key === undefined ? '' : `记录 ${review.key} · `;
+    dialog.querySelector('p').textContent = `${row}${source} / ${review.tool}`;
     const details = dialog.querySelector('dl');
     details.replaceChildren();
     for (const [name, value] of Object.entries(args)) {
       const term = document.createElement('dt');
       const description = document.createElement('dd');
       term.textContent = name;
-      description.textContent = typeof value === 'string' ? value : JSON.stringify(value);
+      description.textContent = review.label && typeof value === 'string' ? value : JSON.stringify(value);
       details.append(term, description);
     }
-    form.action = `/workbenches/${id}/actions/${review.id}?${new URLSearchParams({ row: review.key })}`;
-    form.elements.request.value = JSON.stringify({ review, inputs });
     dialog.showModal();
   }
 
-  dialog.querySelector('[type=button]').addEventListener('click', () => dialog.close());
-  form.addEventListener('submit', () => {
+  function closeReview(confirmed) {
+    pending?.(confirmed);
+    pending = undefined;
+    dialog.close();
+  }
+
+  dialog.querySelector('[type=button]').addEventListener('click', () => closeReview(false));
+  dialog.addEventListener('cancel', () => closeReview(false));
+  form.addEventListener('submit', event => {
+    if (pending) {
+      event.preventDefault();
+      closeReview(true);
+      return;
+    }
     form.querySelector('[type=submit]').disabled = true;
   });
 

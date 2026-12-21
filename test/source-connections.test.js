@@ -253,21 +253,74 @@ test('a denied interactive read offers reconnection outside the custom view and 
   await connect(connectionUrl);
   const saved = await call(client, 'save_workbench', { workbench: {
     id: 'latest', title: 'Latest build', reads: [{ id: 'latest', source, tool: 'latest_build' }],
+    calls: [{ id: 'current', access: 'read', source, tool: 'latest_build' }],
     custom: { html: '<p>Build</p>', js: 'void 0' },
   } });
   const { document, custom } = await openWorkbenchPage(t, saved.structuredContent.url);
   await t.waitFor(() => assert.ok(custom.defaultView.bench));
-  const read = () => custom.defaultView.bench.read('latest');
+  const { bench } = custom.defaultView;
   apiKey.value = 'rotated';
-  await assert.rejects(read(), error => {
+  for (const read of [() => bench.read('latest'), () => bench.call('current')]) {
+    await assert.rejects(read(), error => {
+      assert.match(error.message, /Authorization rejected/);
+      assert.ok(!error.message.includes(connectionUrl));
+      return true;
+    });
+  }
+  const link = document.querySelector('#custom a');
+  assert.equal(link?.href, connectionUrl);
+  await connect(link.href);
+  assert.equal(await bench.call('current'), 'release');
+  assert.equal(await bench.read('latest'), 'release');
+  assert.equal(document.querySelector('#custom a'), null);
+});
+
+test('denied writes offer reconnection outside the frame and check permission again after reconnecting', async t => {
+  const token = 'private-fixture-token';
+  let denied = false;
+  let writes = 0;
+  const url = await startSource(t, mcp => {
+    mcp.registerTool('create_build', { annotations: { readOnlyHint: false } }, () => {
+      writes++;
+      return { content: [{ type: 'text', text: '{"id":42}' }] };
+    });
+  }, { token, rejectCall: ({ method }) => denied && method === 'tools/call' ? 401 : undefined });
+  const { client } = await startRunner(t);
+  const { source, connectionUrl } = (await call(client, 'request_source_connection', { url })).structuredContent;
+  async function connect(target) {
+    const form = (await openPage(target)).querySelector('form:has([name=credential])');
+    assert.equal((await submit(form, { type: 'bearer', credential: token })).status, 200);
+  }
+  async function allowWrite() {
+    const form = (await openPage(connectionUrl)).querySelector('form:has([name=write])');
+    assert.equal((await submit(form, { operation: 'permissions', write: 'create_build' })).status, 200);
+  }
+  await connect(connectionUrl);
+  await allowWrite();
+  const saved = await call(client, 'save_workbench', { workbench: {
+    id: 'new-build', title: 'Build', calls: [{ id: 'create', access: 'write', source, tool: 'create_build' }],
+    custom: { html: '<p>Build</p>', js: 'void 0' },
+  } });
+  assert.equal(saved.isError, undefined, saved.content[0].text);
+  const { document, custom, confirmCall } = await openWorkbenchPage(t, saved.structuredContent.url);
+  await t.waitFor(() => assert.ok(custom.defaultView.bench));
+
+  denied = true;
+  await assert.rejects(confirmCall('create'), error => {
+    assert.equal(error.code, 'failed');
     assert.match(error.message, /Authorization rejected/);
-    assert.ok(!error.message.includes(connectionUrl));
+    assert.ok(!error.message.includes(connectionUrl) && !error.message.includes(token));
     return true;
   });
   const link = document.querySelector('#custom a');
   assert.equal(link?.href, connectionUrl);
+  denied = false;
   await connect(link.href);
-  assert.equal(await read(), 'release');
+  await assert.rejects(confirmCall('create'), /not enabled for write/);
+  assert.equal(writes, 0);
+  await allowWrite();
+  assert.deepEqual(await confirmCall('create'), { id: 42 });
+  assert.equal(writes, 1);
   assert.equal(document.querySelector('#custom a'), null);
 });
 

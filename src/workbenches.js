@@ -6,7 +6,7 @@ import { Script } from 'node:vm';
 import { transform } from 'esbuild';
 import { parseFragment } from 'parse5';
 import { z } from 'zod';
-import { readPointer, reviewAction, validateInputs } from './records.js';
+import { missingReceipt, readPointer, reviewAction, reviewCall } from './records.js';
 import { normalizeSavedSource, sourceLabel, sourceReference } from './sources.js';
 
 export { readPointer };
@@ -36,6 +36,12 @@ const readSchema = z.strictObject({
   args: z.record(z.string(), z.unknown()).optional().describe('Fixed tool arguments.'),
   inputArgs: z.array(z.string().min(1)).min(1).optional()
     .describe('Text tool arguments supplied by the custom view through bench.read.'),
+});
+
+const callSchema = readSchema.extend({
+  access: z.enum(['read', 'write']),
+  inputArgs: z.array(z.string().min(1)).min(1).optional()
+    .describe('JSON tool arguments supplied by the custom view through bench.call.'),
 });
 
 const actionSchema = z.strictObject({
@@ -69,6 +75,8 @@ export const workbenchSchema = z.strictObject({
   query: querySchema.optional().describe('A single read query. Use either query or queries.'),
   queries: z.array(querySchema).min(1).optional()
     .describe('Read queries whose records are combined in one table, in declaration order. Use either query or queries.'),
+  calls: z.array(callSchema).min(1).optional()
+    .describe('Named tool calls for the custom view, with or without a fixed query.'),
   reads: z.array(readSchema).min(1).optional()
     .describe('Named read-only calls for the custom view. Can be used without query, queries or rowKey.'),
   rowKey: pointer.optional().describe('Path to a stable string or number that is unique across all records.'),
@@ -88,7 +96,7 @@ export const workbenchSchema = z.strictObject({
     path: pointer.describe('Path to a string field on each record.'),
   })).optional().describe('Dropdown filters populated with the current records, such as repository or branch.'),
   actions: z.array(actionSchema).optional().describe('Row actions shown on the saved workbench. Requires a stable rowKey.'),
-}).superRefine(({ actions, columns, custom, filters, queries, query, reads, rowKey }, context) => {
+}).superRefine(({ actions, calls, columns, custom, filters, queries, query, reads, rowKey }, context) => {
   if (!columns && !custom) {
     context.addIssue({ code: 'custom', path: ['columns'], message: 'Provide columns or a custom view.' });
   }
@@ -98,14 +106,16 @@ export const workbenchSchema = z.strictObject({
   if (query && queries) {
     context.addIssue({ code: 'custom', path: ['queries'], message: 'Provide only one of query or queries.' });
   }
-  if (!query && !queries && (!reads || columns || filters?.length || actions?.length)) {
-    context.addIssue({ code: 'custom', path: ['queries'], message: 'Provide query or queries unless using only a custom view with reads.' });
+  if (!query && !queries && (!(reads || calls) || columns || filters?.length || actions?.length)) {
+    context.addIssue({ code: 'custom', path: ['queries'], message: 'Provide query or queries unless using only a custom view with calls or reads.' });
   }
-  if (reads && !custom) {
-    context.addIssue({ code: 'custom', path: ['reads'], message: 'Reads require a custom view.' });
-  }
-  if (hasDuplicateIds(reads)) {
-    context.addIssue({ code: 'custom', path: ['reads'], message: 'Reads must have unique ids.' });
+  for (const [field, items] of Object.entries({ calls, reads })) {
+    if (items && !custom) {
+      context.addIssue({ code: 'custom', path: [field], message: `${field} require a custom view.` });
+    }
+    if (hasDuplicateIds(items)) {
+      context.addIssue({ code: 'custom', path: [field], message: `${field} must have unique ids.` });
+    }
   }
   if (hasDuplicateIds(filters)) {
     context.addIssue({ code: 'custom', path: ['filters'], message: 'Filters must have unique ids.' });
@@ -185,10 +195,13 @@ async function validateCustom({ html, css, js }) {
 
 export async function previewWorkbench(workbench, sources) {
   if (workbench.custom) await validateCustom(workbench.custom);
-  for (const read of workbench.reads ?? []) {
-    const validateArgs = await sources.previewArgsValidator('read', read);
-    const validation = validateArgs(read.args ?? {});
-    if (!validation.valid) throw new Error(`Read "${read.id}" has invalid arguments. ${validation.errorMessage}`);
+  for (const binding of [...(workbench.reads ?? []), ...(workbench.calls ?? [])]) {
+    const validateArgs = await sources.previewArgsValidator(binding.access ?? 'read', binding);
+    const validation = validateArgs(binding.args ?? {});
+    if (!validation.valid) {
+      const label = binding.access ? 'Call' : 'Read';
+      throw new Error(`${label} "${binding.id}" has invalid arguments. ${validation.errorMessage}`);
+    }
   }
   const table = await readTable(workbench, sources);
   for (const column of table.columns) {
@@ -215,14 +228,26 @@ export async function previewWorkbench(workbench, sources) {
   return { ...table, rows: table.rows.map(({ key, cells, record }) => ({ key, cells, ...(workbench.custom && { record }) })) };
 }
 
-export function runRead(workbench, { id, inputs }, sources) {
-  const read = workbench?.reads?.find(read => read.id === id);
-  if (!read) throw new Error('工作台未声明此读取。');
-  validateInputs(read, inputs);
-  for (const name of read.inputArgs ?? []) {
-    if (!Object.hasOwn(inputs, name)) throw new Error(`缺少输入参数 "${name}"。`);
+const callRequest = z.strictObject({
+  id: identifier,
+  inputs: z.record(z.string(), z.unknown()),
+  raw: z.boolean().optional(),
+  review: z.unknown().optional(),
+});
+
+export async function runCall(workbench, type, request, sources) {
+  const { id, inputs, raw, review } = callRequest.parse(request);
+  const declarations = type === 'call' ? workbench?.calls : workbench?.reads;
+  const binding = declarations?.find(binding => binding.id === id);
+  if (!binding) throw new Error('工作台未声明此调用。');
+  const target = reviewCall(binding, inputs);
+  if (!isDeepStrictEqual(review, target)) {
+    throw new Error(review ? '写入目标或参数已更改。请重新打开工作台核对。' : '请先在工作台核对并确认写入。');
   }
-  return sources.read(read, inputs);
+  if (!target) return sources.read(binding, inputs, raw);
+  const result = await sources.write(target, raw);
+  if (result.status === 'no-reply') throw missingReceipt();
+  return result.value ?? null;
 }
 
 const actionRequest = z.strictObject({ review: z.unknown(), inputs: z.record(z.string(), z.string()) });
