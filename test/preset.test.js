@@ -171,3 +171,18 @@ test('custom views can use the shared layout and detail styles advertised by the
   assert.equal(display('div'), 'flex');
   assert.equal(display('dl'), 'grid');
 });
+
+test('a host can discover the preset guide and request one ready-to-use definition', async t => {
+  const { client } = await startRunner(t);
+  assert.match(client.getInstructions(), /preset/);
+  const { tools } = await client.listTools();
+  const guide = tools.find(tool => tool.name === 'get_workbench_design');
+  const { design } = (await call(client, guide.name, { section: 'design' })).structuredContent;
+  for (const section of ['searchPreset', 'buildPreset', 'issuePreset']) {
+    assert.ok(design.includes(section), 'The guide should explain ' + section);
+    assert.ok(guide.description.includes(section));
+    const result = await call(client, guide.name, { section });
+    assert.deepEqual(Object.keys(result.structuredContent), [section]);
+    assert.ok(result.structuredContent[section].preset);
+  }
+});

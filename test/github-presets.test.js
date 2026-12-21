@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { z } from 'zod';
-import { buildPreset, issuePreset } from '../src/github-presets.js';
 import { call, startRunner, startSource } from './helpers.js';
 import { openWorkbenchPage } from './workbench-page.js';
 
@@ -19,8 +18,8 @@ function build(id, head_branch, conclusion = 'failure') {
   };
 }
 
-async function github(t, example, {
-  rejectComment = false, rejectRead = false, lost, receipt = { id: '17590', url: issueUrl },
+async function github(t, preset, {
+  rejectComment = false, rejectRead = false, lost, layout, receipt = { id: '17590', url: issueUrl },
 } = {}) {
   const requests = [];
   const repo = { owner: z.string(), repo: z.string() };
@@ -66,12 +65,17 @@ async function github(t, example, {
     },
   });
   const { client } = await startRunner(t, { sources: { github: { url, write: ['issue_write', 'add_issue_comment'] } } });
+  const example = (await call(client, 'get_workbench_design')).structuredContent[preset];
+  assert.ok(example, 'The guide should include ' + preset);
+  if (layout) example.preset.type = layout;
   const workbench = JSON.parse(JSON.stringify(example).replaceAll('YOUR-OWNER', target.owner).replaceAll('YOUR-REPO', target.repo));
   const preview = await call(client, 'preview_workbench_draft', { workbench });
   assert.equal(preview.isError, undefined, preview.content[0].text);
   const saved = await call(client, 'save_workbench', { workbench });
   assert.equal(saved.isError, undefined, saved.content[0].text);
-  const { document } = await openWorkbenchPage(t, saved.structuredContent.url);
+  const reopened = await call(client, 'open_workbench', { id: workbench.id });
+  assert.equal(reopened.structuredContent.url, saved.structuredContent.url);
+  const { document } = await openWorkbenchPage(t, reopened.structuredContent.url);
   const find = selector => document.querySelector('#preset ' + selector);
   const field = name => find('[name=' + name + ']');
   function fill(name, value) {
@@ -87,11 +91,11 @@ async function github(t, example, {
     dialog.querySelector(confirm ? '[type=submit]' : '[type=button]').click();
     return content;
   }
-  return { client, document, requests, find, field, fill, button, review };
+  return { client, workbench, document, requests, find, field, fill, button, review };
 }
 
 test('a blank form previews each edit locally without needing a selected record or a tool call', async t => {
-  const { find, field, fill, requests } = await github(t, issuePreset);
+  const { find, field, fill, requests } = await github(t, 'issuePreset');
   assert.equal(field('title').required, true);
   assert.ok(find('textarea[name=body]'));
   fill('title', '临时标题');
@@ -107,7 +111,7 @@ test('a blank form previews each edit locally without needing a selected record 
 const create = '核对并创建 Issue';
 
 test('create reviews the exact draft, retains a cancelled draft and links the returned number only after confirmation', async t => {
-  const { field, fill, requests, button, review, find } = await github(t, issuePreset);
+  const { field, fill, requests, button, review, find } = await github(t, 'issuePreset');
   assert.ok(button(create)?.disabled);
   fill('title', title);
   fill('body', body);
@@ -132,7 +136,7 @@ const addComment = '核对并添加评论';
 const read = '读取 Issue 详情';
 
 test('comment and read are independent actions, retrying either keeps the completed steps', async t => {
-  const { field, fill, requests, button, review, find } = await github(t, issuePreset, { rejectComment: true, rejectRead: true });
+  const { field, fill, requests, button, review, find } = await github(t, 'issuePreset', { rejectComment: true, rejectRead: true });
   fill('title', title);
   fill('comment', comment);
   assert.ok(button(addComment)?.disabled);
@@ -168,7 +172,7 @@ test('a lost create reply or a global ID without an issue number keeps the draft
     [{ lost: 'create' }, /未收到工具回执.*核对/],
     [{ receipt: { id: 77, url: 'https://example.com/events/77' } }, /编号.*核对/],
   ]) {
-    const { field, fill, button, review, find, requests } = await github(t, issuePreset, options);
+    const { field, fill, button, review, find, requests } = await github(t, 'issuePreset', options);
     fill('title', title);
     fill('comment', comment);
     review(create);
@@ -182,9 +186,7 @@ test('a lost create reply or a global ID without an issue number keeps the draft
 });
 
 test('a lost comment reply in a stacked form preserves the issue and permits a manual read without resending', async t => {
-  const example = structuredClone(issuePreset);
-  example.preset.type = 'stack';
-  const { field, fill, requests, button, review, find } = await github(t, example, { lost: 'comment', receipt: { number: 42 } });
+  const { field, fill, requests, button, review, find } = await github(t, 'issuePreset', { layout: 'stack', lost: 'comment', receipt: { number: 42 } });
   fill('title', title);
   review(create);
   await t.waitFor(() => assert.equal(find('a').href, issueUrl));
@@ -202,7 +204,7 @@ test('a lost comment reply in a stacked form preserves the issue and permits a m
 });
 
 test('a filtered failed build targets a different repository and its receipt retains the submitted source', async t => {
-  const { document, requests, find, button, review } = await github(t, buildPreset);
+  const { document, requests, find, button, review } = await github(t, 'buildPreset');
   assert.deepEqual(requests.at(-1), { name: 'actions_list', arguments: {
     owner: 'openai', repo: 'codex', method: 'list_workflow_runs', resource_id: 'blocking-ci.yml',
     workflow_runs_filter: { status: 'completed' }, perPage: 30,
@@ -238,7 +240,7 @@ test('a filtered failed build targets a different repository and its receipt ret
 });
 
 test('preview and save reject broken preview and receipt references before calling GitHub', async t => {
-  const { client, requests } = await github(t, issuePreset);
+  const { client, requests, workbench: issuePreset } = await github(t, 'issuePreset');
   for (const [change, problem] of [
     [w => { w.preset.children[1].children[0].bind.input = 'unknown'; }, /unknown/],
     [w => { delete w.calls[0].receipt; }, /create.*receipt/],

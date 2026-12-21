@@ -14,20 +14,22 @@
 
 在 Cursor 本地工作区或 Codex 中发一句需求。
 
-> 用 MCP2bench 搭一张 OpenAI 文档查阅台，让我反复搜索，点开结果在原页读章节，再选中一段原文交给 Agent。请先试读真实数据，用 `get_workbench_design` 的 `searchExample` 预览并保存，给我网页地址。
+> 用 MCP2bench 搭一张 OpenAI 文档查阅台，让我反复搜索，点开结果在原页读章节，再选中一段原文交给 Agent。请先试读真实数据，用 `get_workbench_design` 的 `searchPreset` 预览并保存，给我网页地址。
 
 ### 搭台时检查
 
 1. 用 `list_source_tools` 确认 `openai-docs` 中的 `search_openai_docs` 和 `fetch_openai_doc` 都可只读调用。用 `preview_source_tool` 试读 `search_openai_docs`，传入 `{"query":"MCP Streamable HTTP","limit":5}`。
 2. 从 `hits` 选一条有 `anchor` 的记录。用实际的 `url` 和单独的 `anchor` 试读 `fetch_openai_doc`。只给带 `#` 的链接仍可能返回整页。示例对没有锚点的记录传空字符串，显示整页。正文按原文显示，保留 Markdown。
-3. 从 `get_workbench_design` 取出 `searchExample` 作为 `workbench`，依次调用 `preview_workbench_draft` 和 `save_workbench`。预览时记录为空，网页等待用户提交关键词。保存后打开返回的网页。
+3. 调用 `get_workbench_design({"section":"searchPreset"})`。取出返回的 `searchPreset` 作为 `workbench`，依次调用 `preview_workbench_draft` 和 `save_workbench`。预览时记录为空，网页等待用户提交关键词。保存后打开返回的网页。
 
 ### 在独立浏览器核对
 
 1. 输入 `MCP Streamable HTTP`，提交后核对标题、章节和来源。点开带锚点的条目，核对正文与刚才的试读一致。换点另一条，确认列表保留，旧正文消失，标题和链接与新条目一致。
-2. 鼠标拖选一段正文，点击「引用选中段落」。核对提问区的摘录和来源。补充问题，换选一段或清除后重新引用。换搜 `Structured Outputs` 并打开另一条结果，确认新正文与新来源一致，提问草稿里的摘录仍带原来的搜索词。
+2. 先编辑搜索框但不提交。鼠标拖选一段正文，点击「摘录选中文字」。核对提问区的摘录和来源。补充问题，换选一段或清除后重新引用。换搜 `Structured Outputs` 并打开另一条结果，确认新正文与新来源一致，提问草稿里的摘录仍带原来的搜索词。
 3. 点击「复制问题」，在十分钟内粘贴到接入同一运行器的对话，请 Agent 调用 `read_workbench_selection`，逐字核对摘录和标题、链接、搜索词。若使用 Codex 协作链接，也可以核对目标对话后直接发送，在原对话确认收件和回复。
-4. 重开原网址，确认搜索框为空，仍能查询。试搜一串无匹配的字符，检查无结果提示。可临时在浏览器开发者工具切换离线状态，确认失败时没有旧正文，恢复联网后点击搜索或原条目重试。
+4. 用「点选元素」选中当前原文，核对所选记录和实际显示的正文。按 Esc 回到阅读。再用「框选区域」截取局部并加附注，核对截图范围。在窄窗口测试列表和正文能否上下排列、搜索框是否可用。
+5. 请 Agent 用 `get_workbench` 读取 `openai-docs`，只把 `preset.children[1].type` 从 `split` 改为 `stack`。用原 ID 预览并保存，调用 `open_workbench` 核对原网址。即使在宽窗口，列表与正文也应改为上下排列。
+6. 重开原网址，确认搜索框为空，仍能查询。试搜一串无匹配的字符，检查无结果提示。可临时在浏览器开发者工具切换离线状态，确认失败时没有旧正文，恢复联网后点击搜索或原条目重试。
 
 ## 固定查询表格
 
@@ -42,4 +44,4 @@
 ## 自动回归
 
 - `npm test` 使用本地模拟的外部 MCP，覆盖搜索、点开章节、空结果、失败重试、摘录和读回。
-- `node --test test/openai-docs.live.js` 使用临时目录和真实文档 MCP，验证固定表格和交互示例。交互测试换两组关键词，核对真实正文、摘录读回和原地址重开。两套测试都用 jsdom 和模拟剪贴板。真实鼠标选区、系统剪贴板和宿主收件按上方浏览器步骤核对。
+- `node --test test/openai-docs.live.js` 使用临时目录和真实文档 MCP，验证固定表格、`searchPreset` 和原有的自定义视图 `searchExample`。交互测试用 jsdom 和模拟剪贴板，换两组关键词，核对真实正文、摘录读回和原地址重开。预置示例还会验证更改布局后可以搜索和摘录。真实鼠标选区、系统剪贴板和宿主收件按上方浏览器步骤核对。

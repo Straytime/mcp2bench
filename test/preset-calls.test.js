@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { z } from 'zod';
-import { searchPreset } from '../src/search-preset.js';
 import { call, copySelection, startRunner, startSource } from './helpers.js';
 import { openWorkbenchPage } from './workbench-page.js';
 
@@ -93,11 +92,13 @@ async function docs(t) {
     });
   });
   const { client } = await startRunner(t, { sources: { 'openai-docs': { url } } });
-  return { client, requests, fail };
+  const { searchPreset } = (await call(client, 'get_workbench_design')).structuredContent;
+  assert.ok(searchPreset, 'The guide should include searchPreset');
+  return { client, requests, fail, searchPreset };
 }
 
 test('the Docs preset searches and loads the selected chapter in split and stacked layouts', async t => {
-  const { client, requests } = await docs(t);
+  const { client, requests, searchPreset } = await docs(t);
   for (const type of ['split', 'stack']) {
     const draft = structuredClone(searchPreset);
     draft.preset.children[1].type = type;
@@ -124,7 +125,7 @@ test('the Docs preset searches and loads the selected chapter in split and stack
 });
 
 test('search and chapter failures clear earlier content, allow a retry, and differ from an empty result', async t => {
-  const { client, fail } = await docs(t);
+  const { client, fail, searchPreset } = await docs(t);
   const find = await save(t, client, searchPreset);
   const input = find('input');
   const submit = find('button');
@@ -217,7 +218,7 @@ test('preview and save identify broken input, selection, result and call referen
 });
 
 test('Docs excerpts and pointed text retain the submitted query after editing and changing results', async t => {
-  const { client, requests } = await docs(t);
+  const { client, requests, searchPreset } = await docs(t);
   const find = await save(t, client, searchPreset);
   const input = find('input[type=search]');
   const document = input.ownerDocument;

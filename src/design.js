@@ -1,5 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { callExample } from './call-example.js';
+import { buildPreset, issuePreset } from './github-presets.js';
+import { searchPreset } from './search-preset.js';
 import { searchExample } from './search-example.js';
 
 export const css = await readFile(new URL('./workbench.css', import.meta.url), 'utf8');
@@ -55,4 +57,4 @@ review.onclick = () => {
   },
 };
 
-export const guide = { design, css, example, actionExample, searchExample, callExample };
+export const guide = { searchPreset, buildPreset, issuePreset, design, css, example, actionExample, searchExample, callExample };
