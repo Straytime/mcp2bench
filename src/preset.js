@@ -67,12 +67,12 @@ function recordsView(section, { type, fields }, onSelect, group) {
   }
 
   let previous;
-  return (rows, selected) => {
+  return (rows, selected, loaded = true) => {
     if (rows !== previous) {
       previous = section.rows = rows;
       const item = type === 'table' ? tableRow : listItem;
       body.replaceChildren(...rows.map(row => item(row, fields, onSelect, group)));
-      if (!rows.length) {
+      if (!rows.length && loaded) {
         if (type === 'table') {
           const cell = body.insertRow().insertCell();
           cell.colSpan = fields.length + 1;
@@ -101,6 +101,7 @@ export function mountPreset(container, data, { onSelect, replaceRows, confirmCal
 
   function resolve(ref) {
     if (ref.input) return inputs.get(ref.input)();
+    if (ref.result) return readPointer(results.get(ref.result)?.value, ref.path);
     if (ref.submitted) return results.get(ref.submitted)?.inputs[ref.name];
     const value = readPointer(selected?.record, ref.selected);
     return value == null && 'fallback' in ref ? ref.fallback : value;
@@ -112,17 +113,44 @@ export function mountPreset(container, data, { onSelect, replaceRows, confirmCal
 
   async function run(id) {
     const call = calls.find(call => call.id === id);
-    const request = { inputs: bindings(call.inputArgs ?? {}) };
+    const request = { inputs: bindings(call.inputArgs ?? {}), pending: true };
     results.set(id, request);
     const listing = collection?.from === id;
     if (listing) replaceRows([]);
     else refresh();
-    request.value = await invokeCall({ id, inputs: request.inputs }, confirmCall);
-    if (results.get(id) !== request) return;
-    if (listing) {
-      const records = readPointer(request.value, collection.path ?? '');
-      replaceRows(records.map((record, index) => ({ key: String(index), record, source: call.source })));
-    } else refresh();
+    try {
+      const missing = Object.keys(request.inputs).find(key => request.inputs[key] === undefined);
+      if (missing) throw new Error('缺少参数 ' + missing + '，请先选择记录或完成上一步。');
+      request.value = await invokeCall({ id, inputs: request.inputs, raw: call.raw }, confirmCall);
+      if (results.get(id) !== request) return;
+      request.pending = false;
+      if (listing) {
+        const records = readPointer(request.value, collection.path ?? '');
+        if (!Array.isArray(records)) throw new Error('未在返回内容中找到记录列表。');
+        replaceRows(records.map((record, index) => ({ key: String(index), record, source: call.source })));
+      } else refresh();
+    } catch (error) {
+      request.error = error;
+      request.pending = false;
+      if (results.get(id) === request) refresh();
+    }
+  }
+
+  function feedback(section, id, pending) {
+    const message = element('div');
+    section.append(message);
+    updates.push(() => {
+      const state = results.get(id);
+      const error = state?.error;
+      message.setAttribute('role', error && error.code !== 'cancelled' ? 'alert' : 'status');
+      message.textContent = state?.pending ? pending : error?.message ?? '';
+      if (error?.reconnectUrl) {
+        const link = element('a', '重新连接来源');
+        link.href = error.reconnectUrl;
+        link.target = '_blank';
+        message.append(' ', link);
+      }
+    });
   }
 
   function render(component) {
@@ -146,6 +174,7 @@ export function mountPreset(container, data, { onSelect, replaceRows, confirmCal
         if (event.key === 'Enter' && !event.isComposing) button.click();
       };
       section.append(input, button);
+      feedback(section, component.call, '正在搜索…');
       return section;
     }
     if (type === 'input' || type === 'select') {
@@ -169,6 +198,8 @@ export function mountPreset(container, data, { onSelect, replaceRows, confirmCal
       button.className = 'primary';
       button.onclick = () => run(component.call);
       section.append(button);
+      feedback(section, component.call, '正在处理…');
+      updates.push(() => { button.disabled = Boolean(results.get(component.call)?.pending); });
       return section;
     }
     if (label) section.append(element('h2', label));
@@ -200,20 +231,23 @@ export function mountPreset(container, data, { onSelect, replaceRows, confirmCal
         onSelect(key);
         if (component.onSelect) run(component.onSelect);
       };
-      updates.push(recordsView(section, component, select, 'record-' + updates.length));
+      const showRows = recordsView(section, component, select, 'record-' + updates.length);
+      updates.push((rows, selected) => showRows(rows, selected, !from || results.get(from)?.value !== undefined));
+      if (component.onSelect) feedback(section, component.onSelect, '正在读取…');
     } else if (type === 'detail') {
-      const message = element('p', '请选择一条记录');
+      const message = element('p', from ? '等待返回结果' : '请选择一条记录');
       message.className = 'muted';
       const detail = element('dl');
       detail.className = 'bench-detail';
       section.append(message, detail);
       updates.push((rows, selected) => {
-        message.hidden = Boolean(selected);
+        const record = from ? results.get(from)?.value : selected?.record;
+        message.hidden = record !== undefined;
         detail.replaceChildren();
-        if (!selected) return;
+        if (record === undefined) return;
         for (const field of fields) {
           const value = element('dd');
-          value.append(fieldValue(selected.record, field));
+          value.append(fieldValue(record, field));
           detail.append(element('dt', field.label), value);
         }
       });

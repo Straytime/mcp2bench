@@ -71,7 +71,9 @@ button.primary:hover:enabled { filter: brightness(.9); }
 .table-scroll tr:last-child td { border-bottom: 0; }
 .table-scroll tbody a { overflow-wrap: anywhere; }
 
-[data-component=search] { display: flex; gap: var(--space); }
+[data-component=search] { display: flex; flex-wrap: wrap; gap: var(--space); }
+[data-component=search] div { flex-basis: 100%; }
+#preset :is([role=status], [role=alert]):empty { display: none; }
 [data-component=search] input { min-width: 0; flex: 1; }
 [data-component=input] label, [data-component=select] label { display: grid; gap: var(--space); }
 .bench-row:has(label) { align-items: end; }

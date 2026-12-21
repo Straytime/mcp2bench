@@ -41,11 +41,13 @@ const readSchema = z.strictObject({
 const reference = z.union([
   z.strictObject({ input: identifier }),
   z.strictObject({ selected: pointer, fallback: scalar.optional() }),
+  z.strictObject({ result: identifier, path: pointer }),
   z.strictObject({ submitted: identifier, name: z.string().min(1) }),
 ]);
 
 const callSchema = readSchema.extend({
   access: z.enum(['read', 'write']),
+  raw: z.boolean().optional().describe('Expose full content blocks and structuredContent to preset components.'),
   inputArgs: z.union([z.array(z.string().min(1)).min(1), z.record(z.string().min(1), reference)]).optional()
     .describe('Map argument names to preset bindings, or list argument names for custom bench.call.'),
 });
@@ -101,7 +103,7 @@ const preset = z.discriminatedUnion('type', [
   component.extend({ type: z.literal('button'), label, call: identifier }),
   collection.extend({ type: z.literal('list'), fields: z.array(field).min(1) }),
   collection.extend({ type: z.literal('table'), fields: columns }),
-  component.extend({ type: z.literal('detail'), fields: columns }),
+  component.extend({ type: z.literal('detail'), from: identifier.optional(), fields: columns }),
   component.extend({ type: z.enum(['text', 'status']), from: identifier.optional(), path: pointer.optional(), value: z.string().optional(), quote: quote.optional() })
     .refine(({ value, path }) => (value === undefined) !== (path === undefined), 'Provide either value or path.'),
 ]);
@@ -152,6 +154,12 @@ export const workbenchSchema = z.strictObject({
     }
     if (hasDuplicateIds(items)) {
       context.addIssue({ code: 'custom', path: [field], message: `${field} must have unique ids.` });
+    }
+  }
+  for (const call of calls ?? []) {
+    if (call.inputArgs && Array.isArray(call.inputArgs) === Boolean(preset)) {
+      const expected = preset ? 'a map of preset bindings' : 'an array of argument names';
+      context.addIssue({ code: 'custom', path: ['calls'], message: `Call "${call.id}" inputArgs must be ${expected}.` });
     }
   }
   if (hasDuplicateIds(filters)) {
@@ -236,20 +244,63 @@ function* components(component) {
   for (const tab of component.tabs ?? []) yield* components(tab.content);
 }
 
-function validatePreset(preset, rows) {
+function validatePreset({ preset, calls = [], query, queries }, rows) {
   const parts = [...components(preset)];
-  const selectable = parts.some(({ type }) => type === 'list' || type === 'table');
-  for (const part of parts) {
-    if (part.from) continue;
-    if (!selectable && (part.type === 'detail' || part.path !== undefined)) {
-      throw new Error(`Preset "${part.label ?? part.type}" needs a list or table to select a record.`);
+  const lists = parts.filter(({ type }) => type === 'list' || type === 'table');
+  const inputs = new Set();
+  for (const { id } of parts) {
+    if (!id) continue;
+    if (inputs.has(id)) throw new Error(`Duplicate preset input "${id}".`);
+    inputs.add(id);
+  }
+
+  function lookup(id) {
+    const call = calls.find(call => call.id === id);
+    if (!call) throw new Error(`Unknown preset call "${id}".`);
+    return call;
+  }
+
+  function checkField(label, path) {
+    if (!lists.length) throw new Error(`Preset "${label}" needs a list or table to select a record.`);
+    if (rows.length && rows.every(row => readPointer(row.record, path) === undefined)) {
+      throw new Error(`Preset "${label}" has no field at path "${path}".`);
     }
-    const fields = part.fields ?? (part.path !== undefined ? [part] : []);
-    for (const { label, path } of fields) {
-      if (rows.length && rows.every(row => readPointer(row.record, path) === undefined)) {
-        throw new Error(`Preset "${label ?? part.type}" has no field at path "${path}".`);
+  }
+
+  function checkBindings(refs, label) {
+    for (const ref of Object.values(refs ?? {})) {
+      if (ref.input && !inputs.has(ref.input)) throw new Error(`Unknown preset input "${ref.input}".`);
+      if (ref.selected !== undefined) checkField(label, ref.selected);
+      if (ref.result) lookup(ref.result);
+      if (ref.submitted && !Object.hasOwn(lookup(ref.submitted).inputArgs ?? {}, ref.name)) {
+        throw new Error(`Call "${ref.submitted}" has no input "${ref.name}".`);
       }
     }
+  }
+
+  for (const call of calls) checkBindings(call.inputArgs, call.id);
+  for (const list of lists) {
+    if (list.from ? query || queries : !query && !queries) {
+      throw new Error('Use list or table "from" for call results, or query/queries for initial records.');
+    }
+    if (list.path !== undefined && !list.from) throw new Error('A list or table path requires "from".');
+    if (list.from !== lists[0].from || list.path !== lists[0].path || list.onSelect !== lists[0].onSelect) {
+      throw new Error('Lists and tables share selection. Use the same from, path and onSelect.');
+    }
+  }
+  for (const part of parts) {
+    const label = part.label ?? part.type;
+    if (part.call) lookup(part.call);
+    const read = part.type === 'search' ? part.call : part.onSelect;
+    if (read && lookup(read).access !== 'read') throw new Error(`Call "${read}" must be a read. Use a button for writes.`);
+    checkBindings(part.quote, label);
+    if (part.value !== undefined && (part.from || part.quote)) throw new Error('Use path instead of value with from or quote.');
+    if (part.from) {
+      lookup(part.from);
+      continue;
+    }
+    for (const field of part.fields ?? []) checkField(field.label, field.path);
+    if (part.path !== undefined) checkField(label, part.path);
   }
 }
 
@@ -264,7 +315,7 @@ export async function previewWorkbench(workbench, sources) {
     }
   }
   const table = await readTable(workbench, sources);
-  if (workbench.preset) validatePreset(workbench.preset, table.rows);
+  if (workbench.preset) validatePreset(workbench, table.rows);
   for (const column of table.columns) {
     if (table.rows.length && table.rows.every(row => readPointer(row.record, column.path) === undefined)) {
       throw new Error(`Column "${column.label}" has no field at path "${column.path}".`);
