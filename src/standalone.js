@@ -17,7 +17,7 @@ function mountViews(data, onQuote) {
   const error = document.querySelector('#action-error');
   const form = dialog.querySelector('form');
   const view = data.preset
-    ? mountPreset(document.querySelector('#preset'), data.preset, { onSelect: select })
+    ? mountPreset(document.querySelector('#preset'), data, { onSelect: select, replaceRows, confirmCall })
     : mountCustomView(document.querySelector('#custom'), custom, {
         onSelect: select, onAction: requestAction, onQuote, confirmCall,
       });
@@ -105,6 +105,12 @@ function mountViews(data, onQuote) {
       if (radio) radio.checked = key === selectedKey;
     }
     view.update(visible, selectedKey);
+  }
+
+  function replaceRows(next) {
+    visible = next;
+    selectedKey = null;
+    updateSelection();
   }
 
   function filterRows() {

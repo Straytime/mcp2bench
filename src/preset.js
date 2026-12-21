@@ -1,3 +1,4 @@
+import { invokeCall } from './invoke-call.js';
 import '@ui-sdk/web/tabs';
 import { readPointer, webUrl } from './records.js';
 
@@ -68,7 +69,7 @@ function recordsView(section, { type, fields }, onSelect, group) {
   let previous;
   return (rows, selected) => {
     if (rows !== previous) {
-      previous = rows;
+      previous = section.rows = rows;
       const item = type === 'table' ? tableRow : listItem;
       body.replaceChildren(...rows.map(row => item(row, fields, onSelect, group)));
       if (!rows.length) {
@@ -87,13 +88,89 @@ function recordsView(section, { type, fields }, onSelect, group) {
   };
 }
 
-export function mountPreset(container, preset, { onSelect }) {
+export function mountPreset(container, data, { onSelect, replaceRows, confirmCall }) {
+  const { preset, calls = [] } = data;
   const updates = [];
+  const inputs = new Map();
+  const results = new Map();
+  let rows, selected, collection;
+
+  function refresh() {
+    for (const update of updates) update(rows, selected);
+  }
+
+  function resolve(ref) {
+    if (ref.input) return inputs.get(ref.input)();
+    if (ref.submitted) return results.get(ref.submitted)?.inputs[ref.name];
+    const value = readPointer(selected?.record, ref.selected);
+    return value == null && 'fallback' in ref ? ref.fallback : value;
+  }
+
+  function bindings(refs) {
+    return Object.fromEntries(Object.entries(refs).map(([name, ref]) => [name, resolve(ref)]));
+  }
+
+  async function run(id) {
+    const call = calls.find(call => call.id === id);
+    const request = { inputs: bindings(call.inputArgs ?? {}) };
+    results.set(id, request);
+    const listing = collection?.from === id;
+    if (listing) replaceRows([]);
+    else refresh();
+    request.value = await invokeCall({ id, inputs: request.inputs }, confirmCall);
+    if (results.get(id) !== request) return;
+    if (listing) {
+      const records = readPointer(request.value, collection.path ?? '');
+      replaceRows(records.map((record, index) => ({ key: String(index), record, source: call.source })));
+    } else refresh();
+  }
 
   function render(component) {
-    const { type, label, children, fields, path, value } = component;
+    const { type, label, children, fields, path, value, from } = component;
     const section = element('section');
     section.dataset.component = type;
+    if (type === 'search') {
+      const input = element('input');
+      input.type = 'search';
+      input.name = component.id;
+      input.setAttribute('aria-label', label);
+      input.placeholder = component.placeholder ?? '';
+      inputs.set(component.id, () => input.value.trim());
+      const button = element('button', label);
+      button.className = 'primary';
+      button.type = 'button';
+      button.onclick = () => {
+        if (input.value.trim()) run(component.call);
+      };
+      input.onkeydown = event => {
+        if (event.key === 'Enter' && !event.isComposing) button.click();
+      };
+      section.append(input, button);
+      return section;
+    }
+    if (type === 'input' || type === 'select') {
+      const control = element(type);
+      control.name = component.id;
+      const caption = element('label', label);
+      caption.append(control);
+      section.append(caption);
+      if (type === 'select') {
+        for (const option of component.options) control.append(element('option', option.label));
+        inputs.set(component.id, () => component.options[control.selectedIndex].value);
+      } else {
+        control.placeholder = component.placeholder ?? '';
+        inputs.set(component.id, () => control.value);
+      }
+      return section;
+    }
+    if (type === 'button') {
+      const button = element('button', label);
+      button.type = 'button';
+      button.className = 'primary';
+      button.onclick = () => run(component.call);
+      section.append(button);
+      return section;
+    }
     if (label) section.append(element('h2', label));
     if (children) {
       const layout = element('div');
@@ -118,7 +195,12 @@ export function mountPreset(container, preset, { onSelect }) {
       });
       section.append(tabs);
     } else if (type === 'list' || type === 'table') {
-      updates.push(recordsView(section, component, onSelect, 'record-' + updates.length));
+      collection = component;
+      const select = key => {
+        onSelect(key);
+        if (component.onSelect) run(component.onSelect);
+      };
+      updates.push(recordsView(section, component, select, 'record-' + updates.length));
     } else if (type === 'detail') {
       const message = element('p', '请选择一条记录');
       message.className = 'muted';
@@ -141,7 +223,9 @@ export function mountPreset(container, preset, { onSelect }) {
       if (type === 'status') text.setAttribute('role', 'status');
       section.append(text);
       if (path !== undefined) updates.push((rows, selected) => {
-        text.textContent = selected ? display(readPointer(selected.record, path)) : '';
+        const record = from ? results.get(from)?.value : selected?.record;
+        if (component.quote) section.quoteContext = bindings(component.quote);
+        text.textContent = record === undefined ? '' : display(readPointer(record, path));
       });
     }
     return section;
@@ -149,9 +233,11 @@ export function mountPreset(container, preset, { onSelect }) {
 
   container.append(render(preset));
   return {
-    update(rows, selectedKey) {
-      const selected = rows.find(row => row.key === selectedKey);
-      for (const update of updates) update(rows, selected);
+    update(visible, selectedKey) {
+      if (selected?.key !== selectedKey && collection?.onSelect) results.delete(collection.onSelect);
+      rows = visible;
+      selected = rows.find(row => row.key === selectedKey);
+      refresh();
     },
   };
 }

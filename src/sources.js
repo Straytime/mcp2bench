@@ -8,6 +8,7 @@ import { z } from 'zod';
 import { copilotSourceReference, CopilotRejection, createCopilotSources, normalizeLegacyCopilotSource } from './copilot.js';
 import { createCursorSources } from './cursor-sources.js';
 import { canAllowRead, canAllowWrite, canEditEndpoint, createSourceConnectionStore, SourceConnectionError } from './source-connections.js';
+import { inputNames } from './records.js';
 import { createSourceOAuth } from './source-oauth.js';
 
 export const sourceReference = z.union([z.string().min(1), copilotSourceReference])
@@ -304,7 +305,8 @@ export async function createSources(sourcesFile, env, dataDir, connectionUrl, cu
       return withTool(binding, access, (_, { inputSchema }) => {
         const label = binding.access ? `Call "${binding.id}"`
           : access === 'read' ? `Read "${binding.id}"` : `Action "${binding.label}"`;
-        const { args = {}, rowArgs = {}, inputArgs = [] } = binding;
+        const { args = {}, rowArgs = {} } = binding;
+        const inputArgs = inputNames(binding);
         const bound = new Set();
         const fields = { args: Object.keys(args), rowArgs: Object.keys(rowArgs), inputArgs };
         for (const [field, names] of Object.entries(fields)) {

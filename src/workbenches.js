@@ -38,10 +38,16 @@ const readSchema = z.strictObject({
     .describe('Text tool arguments supplied by the custom view through bench.read.'),
 });
 
+const reference = z.union([
+  z.strictObject({ input: identifier }),
+  z.strictObject({ selected: pointer, fallback: scalar.optional() }),
+  z.strictObject({ submitted: identifier, name: z.string().min(1) }),
+]);
+
 const callSchema = readSchema.extend({
   access: z.enum(['read', 'write']),
-  inputArgs: z.array(z.string().min(1)).min(1).optional()
-    .describe('JSON tool arguments supplied by the custom view through bench.call.'),
+  inputArgs: z.union([z.array(z.string().min(1)).min(1), z.record(z.string().min(1), reference)]).optional()
+    .describe('Map argument names to preset bindings, or list argument names for custom bench.call.'),
 });
 
 const actionSchema = z.strictObject({
@@ -75,6 +81,10 @@ const columns = z.array(field.extend({
   type: z.enum(['text', 'link']).optional().describe('Text by default; link renders a web address.'),
 })).min(1);
 const component = z.strictObject({ label: label.optional() });
+const collection = component.extend({
+  from: identifier.optional(), path: pointer.optional(), onSelect: identifier.optional(),
+});
+const quote = z.strictObject({ title: reference.optional(), url: reference.optional(), query: reference.optional() });
 const preset = z.discriminatedUnion('type', [
   component.extend({ type: z.enum(['row', 'stack', 'grid']), get children() { return z.array(preset).min(1); } }),
   component.extend({ type: z.literal('split'), get children() { return z.array(preset).length(2); } }),
@@ -82,9 +92,17 @@ const preset = z.discriminatedUnion('type', [
     type: z.literal('tabs'),
     get tabs() { return z.array(z.strictObject({ label, content: preset })).min(1); },
   }),
-  component.extend({ type: z.literal('list'), fields: z.array(field).min(1) }),
-  component.extend({ type: z.enum(['table', 'detail']), fields: columns }),
-  component.extend({ type: z.enum(['text', 'status']), path: pointer.optional(), value: z.string().optional() })
+  component.extend({ type: z.literal('search'), label, id: identifier, placeholder: z.string().optional(), call: identifier }),
+  component.extend({ type: z.literal('input'), label, id: identifier, placeholder: z.string().optional() }),
+  component.extend({
+    type: z.literal('select'), label, id: identifier,
+    options: z.array(z.strictObject({ label, value: scalar })).min(1),
+  }),
+  component.extend({ type: z.literal('button'), label, call: identifier }),
+  collection.extend({ type: z.literal('list'), fields: z.array(field).min(1) }),
+  collection.extend({ type: z.literal('table'), fields: columns }),
+  component.extend({ type: z.literal('detail'), fields: columns }),
+  component.extend({ type: z.enum(['text', 'status']), from: identifier.optional(), path: pointer.optional(), value: z.string().optional(), quote: quote.optional() })
     .refine(({ value, path }) => (value === undefined) !== (path === undefined), 'Provide either value or path.'),
 ]);
 
@@ -95,7 +113,7 @@ export const workbenchSchema = z.strictObject({
   queries: z.array(querySchema).min(1).optional()
     .describe('Read queries whose records are combined in one table, in declaration order. Use either query or queries.'),
   calls: z.array(callSchema).min(1).optional()
-    .describe('Named tool calls for the custom view, with or without a fixed query.'),
+    .describe('Named tool calls for the preset or custom view, with or without a fixed query.'),
   reads: z.array(readSchema).min(1).optional()
     .describe('Named read-only calls for the custom view. Can be used without query, queries or rowKey.'),
   rowKey: pointer.optional().describe('Path to a stable string or number that is unique across all records.'),
@@ -126,10 +144,10 @@ export const workbenchSchema = z.strictObject({
     context.addIssue({ code: 'custom', path: ['queries'], message: 'Provide only one of query or queries.' });
   }
   if (!query && !queries && (!(reads || calls) || columns || filters?.length || actions?.length)) {
-    context.addIssue({ code: 'custom', path: ['queries'], message: 'Provide query or queries unless using only a custom view with calls or reads.' });
+    context.addIssue({ code: 'custom', path: ['queries'], message: 'Provide query or queries unless using calls or custom reads.' });
   }
   for (const [field, items] of Object.entries({ calls, reads })) {
-    if (items && !custom) {
+    if (items && !custom && !(field === 'calls' && preset)) {
       context.addIssue({ code: 'custom', path: [field], message: `${field} require a custom view.` });
     }
     if (hasDuplicateIds(items)) {
@@ -222,6 +240,7 @@ function validatePreset(preset, rows) {
   const parts = [...components(preset)];
   const selectable = parts.some(({ type }) => type === 'list' || type === 'table');
   for (const part of parts) {
+    if (part.from) continue;
     if (!selectable && (part.type === 'detail' || part.path !== undefined)) {
       throw new Error(`Preset "${part.label ?? part.type}" needs a list or table to select a record.`);
     }

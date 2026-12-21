@@ -1,10 +1,5 @@
 import framePage from './custom-frame.html';
-import { missingReceipt } from './records.js';
-
-function checkNumbers(value) {
-  if (typeof value === 'number' && !Number.isFinite(value)) throw new Error('请输入有效数字。');
-  if (value && typeof value === 'object') Object.values(value).forEach(checkNumbers);
-}
+import { invokeCall } from './invoke-call.js';
 
 export function mountCustomView(container, custom, { onSelect, onAction, onQuote, confirmCall }) {
   const frame = document.createElement('iframe');
@@ -32,29 +27,14 @@ export function mountCustomView(container, custom, { onSelect, onAction, onQuote
     if (data.type === 'read' || data.type === 'call') {
       const [reply] = ports;
       reconnect.remove();
-      let review;
       try {
-        if (data.type === 'call') {
-          checkNumbers(data.inputs);
-          review = await confirmCall(data.id, data.inputs);
-        }
-        const response = await fetch(location.pathname + '/' + data.type, {
-          method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ id: data.id, inputs: data.inputs, raw: data.raw, review }),
-        });
-        const result = await response.json();
-        if (!response.ok) {
-          if (result.reconnectUrl) {
-            reconnect.href = result.reconnectUrl;
-            frame.before(reconnect);
-          }
-          reply.postMessage({ error: result.message, code: result.code, result: result.result });
-          return;
-        }
-        reply.postMessage({ value: result });
+        reply.postMessage({ value: await invokeCall(data, confirmCall) });
       } catch (error) {
-        const problem = review ? missingReceipt() : error;
-        reply.postMessage({ error: problem.message, code: problem.code ?? 'failed' });
+        if (error.reconnectUrl) {
+          reconnect.href = error.reconnectUrl;
+          frame.before(reconnect);
+        }
+        reply.postMessage({ error: error.message, code: error.code ?? 'failed', result: error.result });
       }
     }
   };

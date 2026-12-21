@@ -43,7 +43,7 @@ export async function workbenchPage({ id, title, query, queries, rowKey, columns
   const form = controls.length || (interactive && (query || queries)) ? filterForm(controls, interactive, codexTarget && searchParams.get('_codex')) : '';
   const table = columns.length ? `<div class="table-scroll"><table><thead><tr>${selectionHeading}${headings}${actionHeading}</tr></thead><tbody>${body}</tbody></table></div>` : '';
   const data = {
-    id, columns, filters, custom, preset, actions: custom ? allActions : undefined,
+    id, columns, filters, custom, preset, calls: preset ? calls : undefined, actions: custom ? allActions : undefined,
     writes: calls?.filter(call => call.access === 'write'),
     rows: visibleRows.map(({ key, record, source }) => ({
       source, ...(rowKey === undefined ? { rowPosition: Number(key) + 1 } : { key }),
