@@ -9,7 +9,7 @@ import { guide } from './design.js';
 import { actionPage, homePage, messagePage, sourceConnectionPage, workbenchPage } from './pages.js';
 import { sourceConnectionPath, sourceConnectionRequest, sourceEndpoint } from './source-connections.js';
 import { createSources, sourceReference } from './sources.js';
-import { createWorkbenchStore, identifier, previewWorkbench, readTable, runRead, runRowAction, workbenchSchema } from './workbenches.js';
+import { createWorkbenchStore, identifier, previewWorkbench, readTable, runCall, runRowAction, workbenchSchema } from './workbenches.js';
 
 export async function createRunner({ dataDir = '.workbench', sourcesFile, env = process.env, cursorSdk } = {}) {
   const sources = await createSources(sourcesFile, env, dataDir, source =>
@@ -82,10 +82,11 @@ export async function createRunner({ dataDir = '.workbench', sourcesFile, env = 
         if (post?.[2] === 'read' || post?.[2] === 'call') {
           try {
             const workbench = await store.get(post[1]);
-            const value = await runRead(workbench, post[2], body, sources);
+            const value = await runCall(workbench, post[2], body, sources);
             response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(value));
           } catch (error) {
             response.writeHead(502, { 'content-type': 'application/json' }).end(JSON.stringify({
+              code: error.code === 'no-reply' ? error.code : 'failed',
               message: error.detail ?? error.message, reconnectUrl: error.reconnectUrl,
             }));
           }

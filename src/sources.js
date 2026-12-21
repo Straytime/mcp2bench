@@ -319,7 +319,7 @@ export async function createSources(sourcesFile, env, dataDir, connectionUrl, cu
         return argsValidator({ ...inputSchema, required: [] });
       });
     },
-    async write({ source, tool, args }) {
+    async write({ source, tool, args }, raw) {
       return withTool({ source, tool }, 'write', async (callTool, { inputSchema }) => {
         const validation = argsValidator(inputSchema)(args);
         if (!validation.valid) throw new Error(`Invalid action arguments. ${validation.errorMessage}`);
@@ -333,7 +333,7 @@ export async function createSources(sourcesFile, env, dataDir, connectionUrl, cu
           }
           return { status: 'no-reply' };
         }
-        return { status: 'received', value: unwrap(result) };
+        return { status: 'received', value: unwrap(result, raw) };
       });
     },
   };

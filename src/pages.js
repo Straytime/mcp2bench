@@ -18,7 +18,7 @@ export function homePage(workbenches) {
 
 let standalone;
 
-export async function workbenchPage({ id, title, query, queries, rowKey, columns = [], rows, actions: allActions = [], filters = [], custom }, searchParams, codexTarget) {
+export async function workbenchPage({ id, title, query, queries, rowKey, columns = [], rows, calls, actions: allActions = [], filters = [], custom }, searchParams, codexTarget) {
   const actions = allActions.filter(action => !action.inputArgs);
   const controls = filters.map(({ id, label, path }) => {
     const selected = searchParams.get(id) ?? '';
@@ -43,6 +43,7 @@ export async function workbenchPage({ id, title, query, queries, rowKey, columns
   const table = columns.length ? `<div class="table-scroll"><table><thead><tr>${selectionHeading}${headings}${actionHeading}</tr></thead><tbody>${body}</tbody></table></div>` : '';
   const data = {
     id, columns, filters, custom, actions: custom ? allActions : undefined,
+    writes: calls?.filter(call => call.access === 'write'),
     rows: visibleRows.map(({ key, record, source }) => ({
       source, ...(rowKey === undefined ? { rowPosition: Number(key) + 1 } : { key }),
       ...(custom && { record, filterValues: filters.map(({ path }) => readPointer(record, path)) }),

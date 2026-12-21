@@ -1,6 +1,7 @@
 import framePage from './custom-frame.html';
+import { missingReceipt } from './records.js';
 
-export function mountCustomView(container, custom, { onSelect, onAction, onQuote }) {
+export function mountCustomView(container, custom, { onSelect, onAction, onQuote, confirmCall }) {
   const frame = document.createElement('iframe');
   frame.title = '自定义视图';
   frame.setAttribute('sandbox', 'allow-scripts');
@@ -26,10 +27,12 @@ export function mountCustomView(container, custom, { onSelect, onAction, onQuote
     if (data.type === 'read' || data.type === 'call') {
       const [reply] = ports;
       reconnect.remove();
+      let review;
       try {
+        if (data.type === 'call') review = await confirmCall(data.id, data.inputs);
         const response = await fetch(location.pathname + '/' + data.type, {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ id: data.id, inputs: data.inputs, raw: data.raw }),
+          body: JSON.stringify({ id: data.id, inputs: data.inputs, raw: data.raw, review }),
         });
         const result = await response.json();
         if (!response.ok) {
@@ -37,11 +40,13 @@ export function mountCustomView(container, custom, { onSelect, onAction, onQuote
             reconnect.href = result.reconnectUrl;
             frame.before(reconnect);
           }
-          throw new Error(result.message);
+          reply.postMessage({ error: result.message, code: result.code });
+          return;
         }
         reply.postMessage({ value: result });
       } catch (error) {
-        reply.postMessage({ error: error.message });
+        const problem = review ? missingReceipt() : error;
+        reply.postMessage({ error: problem.message, code: problem.code ?? 'failed' });
       }
     }
   };

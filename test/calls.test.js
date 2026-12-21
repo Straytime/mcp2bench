@@ -20,10 +20,13 @@ const workbench = {
   },
 };
 
-async function store(t) {
+async function store(t, onReserve = () => ({
+  structuredContent: { number: 73, pending: false },
+  content: [{ type: 'text', text: '已预留' }],
+})) {
   const requests = [];
   const annotations = { readOnlyHint: true };
-  const url = await startSource(t, mcp => {
+  const url = await startSource(t, (mcp, dropReply) => {
     mcp.registerTool('stock', {
       annotations,
       inputSchema: {
@@ -44,7 +47,10 @@ async function store(t) {
     mcp.registerTool('note', { annotations, inputSchema: { id: z.number().nullable() } }, ({ id }) => ({
       content: [{ type: 'text', text: id === 12 ? '需要补货' : '' }],
     }));
-    mcp.registerTool('reserve', { annotations: { readOnlyHint: false } }, () => ({ content: [] }));
+    mcp.registerTool('reserve', {
+      annotations: { readOnlyHint: false },
+      inputSchema: { location: z.string(), item: z.number(), gift: z.boolean(), notes: z.array(z.string()) },
+    }, () => onReserve(dropReply));
   }, {
     rejectCall(message) {
       if (message.method === 'tools/call') requests.push(message.params);
@@ -172,5 +178,155 @@ test('only a declared call with valid inputs and current read permission reaches
   assert.equal(forged.ok, false);
   annotations.readOnlyHint = false;
   await assert.rejects(bench.call('lookup', inputs), /stock.*read/);
+  assert.deepEqual(requests, []);
+});
+
+const reserve = {
+  id: 'book', source: 'store', tool: 'reserve', access: 'write',
+  args: { location: 'A' }, inputArgs: ['item', 'gift', 'notes'],
+};
+const booking = {
+  id: 'booking', title: '预留商品', calls: [reserve],
+  custom: {
+    html: '<textarea></textarea><button>预留</button><output></output>',
+    js: `document.querySelector('button').onclick = async () => {
+      const output = document.querySelector('output');
+      output.textContent = '';
+      try {
+        const { number, pending } = await bench.call('book', {
+          item: 12, gift: false, notes: [document.querySelector('textarea').value],
+        });
+        output.textContent = pending ? '等待处理' : '预留单 ' + number;
+      } catch (error) {
+        output.textContent = error.code;
+      }
+    };`,
+  },
+};
+
+test('a standalone form submits only reviewed arguments and uses the receipt without leaving the page', async t => {
+  const { client, requests } = await store(t);
+  const preview = await call(client, 'preview_workbench_draft', { workbench: booking });
+  assert.equal(preview.isError, undefined, preview.content[0].text);
+  const { document, custom } = await openPage(t, client, booking);
+  const dialog = document.querySelector('dialog');
+  document.querySelector('#question').value = '补货时间？';
+  custom.querySelector('textarea').value = '明天取';
+  custom.querySelector('button').click();
+  await t.waitFor(() => assert.ok(dialog.open));
+  assert.match(dialog.textContent, /store.*reserve/s);
+  assert.deepEqual(Array.from(dialog.querySelectorAll('dt, dd'), field => field.textContent),
+    ['location', '"A"', 'item', '12', 'gift', 'false', 'notes', '["明天取"]']);
+  assert.deepEqual(requests, []);
+  dialog.querySelector('[type=submit]').click();
+  await t.waitFor(() => assert.equal(custom.querySelector('output').textContent, '预留单 73'));
+  assert.equal(dialog.open, false);
+  assert.deepEqual(requests, [{
+    name: 'reserve', arguments: { location: 'A', item: 12, gift: false, notes: ['明天取'] },
+  }]);
+  assert.equal(document.querySelector('#question').value, '补货时间？');
+  assert.equal(custom.querySelector('textarea').value, '明天取');
+});
+
+test('cancelling with the button or Escape rejects the call and leaves the draft editable', async t => {
+  const { client, requests } = await store(t);
+  const { document, custom } = await openPage(t, client, booking);
+  const dialog = document.querySelector('dialog');
+  for (const draft of ['上午取', '下午取']) {
+    custom.querySelector('textarea').value = draft;
+    custom.querySelector('button').click();
+    await t.waitFor(() => assert.ok(dialog.open));
+    if (draft === '上午取') dialog.querySelector('[type=button]').click();
+    else dialog.dispatchEvent(new document.defaultView.Event('cancel', { cancelable: true }));
+    await t.waitFor(() => assert.equal(custom.querySelector('output').textContent, 'cancelled'));
+    assert.equal(dialog.open, false);
+    assert.equal(custom.querySelector('textarea').value, draft);
+  }
+  assert.deepEqual(requests, []);
+});
+
+const order = { item: 12, gift: true, notes: [] };
+
+async function confirmBooking(t, { document, custom }, inputs = order, options) {
+  const receipt = custom.defaultView.bench.call('book', inputs, options);
+  await t.waitFor(() => assert.ok(document.querySelector('dialog[open]')));
+  document.querySelector('dialog [type=submit]').click();
+  return receipt;
+}
+
+test('a tool rejection and a lost write receipt are distinguishable and never retried', async t => {
+  let lost = false;
+  const { client, requests } = await store(t, dropReply => {
+    if (lost) {
+      dropReply();
+      return { content: [] };
+    }
+    return { isError: true, content: [{ type: 'text', text: '库存不足' }] };
+  });
+  const page = await openPage(t, client, booking);
+  await assert.rejects(confirmBooking(t, page), { code: 'failed', message: /库存不足/ });
+  assert.equal(requests.length, 1);
+  lost = true;
+  await assert.rejects(confirmBooking(t, page), { code: 'no-reply', message: /先到源系统核对/ });
+  assert.equal(requests.length, 2);
+});
+
+test('the same tool accepts a selected record and returns all content alongside the table', async t => {
+  const { client, requests } = await store(t);
+  const page = await openPage(t, client, {
+    ...booking, query: { source: 'store', tool: 'items' }, rowKey: '/id', columns: [{ label: '商品', path: '/name' }],
+  });
+  const { custom, document } = page;
+  let item;
+  custom.defaultView.bench.subscribe(({ rows, selectedKey }) => {
+    item = rows.find(row => row.key === selectedKey)?.record;
+  });
+  document.querySelector('tbody input').click();
+  await t.waitFor(() => assert.equal(item?.id, 12));
+  const receipt = await confirmBooking(t, page, { ...order, item: item.id }, { raw: true });
+  assert.deepEqual(receipt, {
+    structuredContent: { number: 73, pending: false },
+    content: [{ type: 'text', text: '已预留' }],
+  });
+  assert.deepEqual(requests.filter(request => request.name === 'reserve'),
+    [{ name: 'reserve', arguments: { location: 'A', ...order } }]);
+  assert.equal(document.querySelector('tbody input:checked').value, '12');
+});
+
+test('a second request cannot replace an open review and changed destinations require fresh review', async t => {
+  const { client, requests } = await store(t);
+  const { document, custom } = await openPage(t, client, booking);
+  const { bench } = custom.defaultView;
+  const receipt = bench.call('book', order);
+  const dialog = document.querySelector('dialog');
+  await t.waitFor(() => assert.ok(dialog.open));
+  await assert.rejects(bench.call('book', { ...order, item: 99 }), /核对/);
+  assert.match(dialog.textContent, /"A".*12/);
+  const edited = await call(client, 'save_workbench', {
+    workbench: { ...booking, calls: [{ ...reserve, args: { location: 'B' } }] },
+  });
+  assert.equal(edited.isError, undefined, edited.content[0].text);
+  dialog.querySelector('[type=submit]').click();
+  await assert.rejects(receipt, { code: 'failed', message: /已更改.*核对/ });
+  assert.deepEqual(requests, []);
+});
+
+test('unreviewed or invalid writes cannot reach the tool through either call or read', async t => {
+  const { client, requests } = await store(t);
+  const page = await openPage(t, client, booking);
+  const { bench } = page.custom.defaultView;
+  await assert.rejects(bench.read('book', order), /未声明/);
+  await assert.rejects(bench.call('book', { ...order, location: 'B' }), /location/);
+  await assert.rejects(bench.call('book', { item: 12, notes: [] }), /gift/);
+  assert.equal(page.document.querySelector('dialog').open, false);
+  const target = page.document.URL + '/call';
+  for (const origin of [new URL(target).origin, 'null']) {
+    const response = await fetch(target, {
+      method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: 'book', inputs: order }),
+    });
+    assert.equal(response.ok, false);
+  }
+  await assert.rejects(confirmBooking(t, page, { ...order, gift: 'false' }), /gift/);
   assert.deepEqual(requests, []);
 });

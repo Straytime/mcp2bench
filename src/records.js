@@ -12,11 +12,26 @@ export function visibleRows(rows, filters) {
   return rows.filter(row => filters.every(({ value }, index) => !value || row.filterValues[index] === value));
 }
 
-export function validateInputs({ inputArgs, access }, inputs) {
+function validateInputs({ inputArgs, access }, inputs) {
   if (Object.prototype.toString.call(inputs) !== '[object Object]') throw new Error('请提供参数对象。');
   for (const [name, value] of Object.entries(inputs)) {
     if (!inputArgs?.includes(name)) throw new Error(`未声明输入参数 "${name}"。`);
     if (!access && typeof value !== 'string') throw new Error(`参数 "${name}" 必须是文本。`);
+  }
+}
+
+export function missingReceipt() {
+  return Object.assign(new Error('未收到工具回执。请先到源系统核对，再决定是否重试。'), { code: 'no-reply' });
+}
+
+export function reviewCall(binding, inputs) {
+  validateInputs(binding, inputs);
+  for (const name of binding.inputArgs ?? []) {
+    if (!Object.hasOwn(inputs, name)) throw new Error(`缺少输入参数 "${name}"。`);
+  }
+  if (binding.access === 'write') {
+    const { source, tool, args } = binding;
+    return { source, tool, args: { ...args, ...inputs } };
   }
 }
 

@@ -6,7 +6,7 @@ import { Script } from 'node:vm';
 import { transform } from 'esbuild';
 import { parseFragment } from 'parse5';
 import { z } from 'zod';
-import { readPointer, reviewAction, validateInputs } from './records.js';
+import { missingReceipt, readPointer, reviewAction, reviewCall } from './records.js';
 import { normalizeSavedSource, sourceLabel, sourceReference } from './sources.js';
 
 export { readPointer };
@@ -39,7 +39,7 @@ const readSchema = z.strictObject({
 });
 
 const callSchema = readSchema.extend({
-  access: z.literal('read'),
+  access: z.enum(['read', 'write']),
   inputArgs: z.array(z.string().min(1)).min(1).optional()
     .describe('JSON tool arguments supplied by the custom view through bench.call.'),
 });
@@ -232,18 +232,22 @@ const callRequest = z.strictObject({
   id: identifier,
   inputs: z.record(z.string(), z.unknown()),
   raw: z.boolean().optional(),
+  review: z.unknown().optional(),
 });
 
-export function runRead(workbench, type, request, sources) {
-  const { id, inputs, raw } = callRequest.parse(request);
+export async function runCall(workbench, type, request, sources) {
+  const { id, inputs, raw, review } = callRequest.parse(request);
   const declarations = type === 'call' ? workbench?.calls : workbench?.reads;
-  const read = declarations?.find(read => read.id === id);
-  if (!read) throw new Error('工作台未声明此读取。');
-  validateInputs(read, inputs);
-  for (const name of read.inputArgs ?? []) {
-    if (!Object.hasOwn(inputs, name)) throw new Error(`缺少输入参数 "${name}"。`);
+  const binding = declarations?.find(binding => binding.id === id);
+  if (!binding) throw new Error('工作台未声明此调用。');
+  const target = reviewCall(binding, inputs);
+  if (!isDeepStrictEqual(review, target)) {
+    throw new Error(review ? '写入目标或参数已更改。请重新打开工作台核对。' : '请先在工作台核对并确认写入。');
   }
-  return sources.read(read, inputs, raw);
+  if (!target) return sources.read(binding, inputs, raw);
+  const result = await sources.write(target, raw);
+  if (result.status === 'no-reply') throw missingReceipt();
+  return result.value ?? null;
 }
 
 const actionRequest = z.strictObject({ review: z.unknown(), inputs: z.record(z.string(), z.string()) });

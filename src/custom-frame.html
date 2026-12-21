@@ -21,7 +21,7 @@ window.addEventListener('message', event => {
       const { port1, port2 } = new MessageChannel();
       port1.onmessage = ({ data }) => {
         port1.close();
-        if (data.error !== undefined) reject(new Error(data.error));
+        if (data.error !== undefined) reject(Object.assign(new Error(data.error), { code: data.code }));
         else resolve(data.value);
       };
       port.postMessage(message, [port2]);
