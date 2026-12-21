@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
 import { call, startRunner, startSource } from './helpers.js';
 import { openWorkbenchPage } from './workbench-page.js';
@@ -29,10 +30,10 @@ async function store(t, onReserve = () => ({
   const url = await startSource(t, (mcp, dropReply) => {
     mcp.registerTool('stock', {
       annotations,
-      inputSchema: {
+      inputSchema: z.strictObject({
         location: z.string().min(1), count: z.number().int().positive(), reserved: z.boolean(),
         ids: z.array(z.number()), size: z.object({ width: z.number() }),
-      },
+      }),
     }, () => ({
       structuredContent: { available: 3 },
       content: [
@@ -124,6 +125,35 @@ test('raw calls preserve all content blocks alongside structured data without pr
   });
 });
 
+test('raw tool failures expose partial business results alongside the error on reads and writes', async t => {
+  const failure = {
+    isError: true, _meta: { trace: 'internal' }, structuredContent: { completed: [12], rejected: [15] },
+    content: [
+      { type: 'text', text: '部分商品缺货', _meta: { trace: 'internal' } },
+      { type: 'resource', resource: { uri: 'stock://A', text: '货架 A', _meta: { trace: 'internal' } } },
+    ],
+  };
+  const url = await startSource(t, mcp => {
+    const outputSchema = { available: z.number() };
+    mcp.registerTool('stock', { outputSchema, annotations: { readOnlyHint: true } }, () => failure);
+    mcp.registerTool('reserve', { outputSchema }, () => failure);
+  });
+  const { client } = await startRunner(t, { sources: { store: { url, write: ['reserve'] } } });
+  const page = await openPage(t, client, { ...workbench, calls: [
+    { id: 'lookup', source: 'store', tool: 'stock', access: 'read' },
+    { id: 'book', source: 'store', tool: 'reserve', access: 'write' },
+  ] });
+  const expected = {
+    code: 'failed', message: /部分商品缺货/,
+    result: {
+      structuredContent: { completed: [12], rejected: [15] },
+      content: [{ type: 'text', text: '部分商品缺货' }, { type: 'resource', resource: { uri: 'stock://A', text: '货架 A' } }],
+    },
+  };
+  await assert.rejects(page.custom.defaultView.bench.call('lookup', {}, { raw: true }), expected);
+  await assert.rejects(page.confirmCall('book', {}, { raw: true }), expected);
+});
+
 test('preview and save check each call against the advertised tool, permissions and argument bindings', async t => {
   const { client, requests } = await store(t);
   for (const [changes, problem] of [
@@ -145,6 +175,47 @@ test('preview and save check each call against the advertised tool, permissions 
     }
   }
   assert.deepEqual(requests, []);
+});
+
+async function lookupWithSchema(t, inputSchema) {
+  const requests = [];
+  const url = await startSource(t, mcp => {
+    mcp.registerTool('stock', {}, () => ({ content: [{ type: 'text', text: '现货' }] }));
+    mcp.server.setRequestHandler(ListToolsRequestSchema, () => ({
+      tools: [{ name: 'stock', annotations: { readOnlyHint: true }, inputSchema }],
+    }));
+  }, {
+    rejectCall(message) {
+      if (message.method === 'tools/call') requests.push(message.params.arguments);
+    },
+  });
+  const { client } = await startRunner(t, { sources: { store: { url } } });
+  return { client, requests };
+}
+
+test('an open object schema accepts both fixed and dynamic arguments', async t => {
+  const { client, requests } = await lookupWithSchema(t, { type: 'object' });
+  const preview = await call(client, 'preview_workbench_draft', { workbench });
+  assert.equal(preview.isError, undefined, preview.content[0].text);
+  const { custom } = await openPage(t, client);
+  assert.equal(await custom.defaultView.bench.call('lookup', inputs), '现货');
+  assert.deepEqual(requests, [{ location: 'A', ...inputs }]);
+});
+
+test('preview checks fixed values and runtime checks alternatives that need the submitted inputs', async t => {
+  const { client, requests } = await lookupWithSchema(t, {
+    type: 'object', required: ['location'], additionalProperties: false,
+    properties: { location: { type: 'string' }, count: { type: 'integer' }, sku: { type: 'string' } },
+    anyOf: [{ required: ['count'], properties: { count: { minimum: 1 } } }, { required: ['sku'] }],
+  });
+  const draft = { ...workbench, calls: [{ ...lookup, inputArgs: ['count'] }] };
+  const preview = await call(client, 'preview_workbench_draft', { workbench: draft });
+  assert.equal(preview.isError, undefined, preview.content[0].text);
+  const { custom } = await openPage(t, client, draft);
+  const { bench } = custom.defaultView;
+  await assert.rejects(bench.call('lookup', { count: 0 }), /count/);
+  assert.equal(await bench.call('lookup', { count: 2 }), '现货');
+  assert.deepEqual(requests, [{ location: 'A', count: 2 }]);
 });
 
 test('calls require a custom view and unique names within the workbench', async t => {
@@ -247,12 +318,22 @@ test('cancelling with the button or Escape rejects the call and leaves the draft
 
 const order = { item: 12, gift: true, notes: [] };
 
-async function confirmBooking(t, { document, custom }, inputs = order, options) {
-  const receipt = custom.defaultView.bench.call('book', inputs, options);
-  await t.waitFor(() => assert.ok(document.querySelector('dialog[open]')));
-  document.querySelector('dialog [type=submit]').click();
-  return receipt;
-}
+test('clearing a numeric field cannot send null or prompt a write review', async t => {
+  const { client, requests } = await store(t);
+  const { document, custom } = await openPage(t, client, {
+    ...booking, custom: { html: '<input type="number"><button>预留</button>', js: 'void 0' },
+    calls: [reserve, { id: 'note', access: 'read', source: 'store', tool: 'note', inputArgs: ['id'] }],
+  });
+  const { bench } = custom.defaultView;
+  const field = custom.querySelector('input');
+  field.value = '12';
+  field.value = '';
+  const problem = { code: 'failed', message: /数字/ };
+  await assert.rejects(bench.call('note', { id: field.valueAsNumber }), problem);
+  await assert.rejects(bench.call('book', { ...order, item: field.valueAsNumber }), problem);
+  assert.equal(document.querySelector('dialog').open, false);
+  assert.deepEqual(requests, []);
+});
 
 test('a tool rejection and a lost write receipt are distinguishable and never retried', async t => {
   let lost = false;
@@ -264,11 +345,25 @@ test('a tool rejection and a lost write receipt are distinguishable and never re
     return { isError: true, content: [{ type: 'text', text: '库存不足' }] };
   });
   const page = await openPage(t, client, booking);
-  await assert.rejects(confirmBooking(t, page), { code: 'failed', message: /库存不足/ });
+  await assert.rejects(page.confirmCall('book', order), { code: 'failed', message: /库存不足/ });
   assert.equal(requests.length, 1);
   lost = true;
-  await assert.rejects(confirmBooking(t, page), { code: 'no-reply', message: /先到源系统核对/ });
+  await assert.rejects(page.confirmCall('book', order), { code: 'no-reply', message: /先到源系统核对/ });
   assert.equal(requests.length, 2);
+});
+
+test('a direct source denying a confirmed write reports the HTTP authorization failure', async t => {
+  let denied;
+  const url = await startSource(t, mcp => {
+    mcp.registerTool('reserve', {}, () => ({ content: [] }));
+  }, { rejectCall: ({ method }) => method === 'tools/call' && denied });
+  const { client } = await startRunner(t, { sources: { store: { url, write: ['reserve'] } } });
+  const page = await openPage(t, client, {
+    ...booking, calls: [{ id: 'book', source: 'store', tool: 'reserve', access: 'write' }],
+  });
+  for (denied of [401, 403]) {
+    await assert.rejects(page.confirmCall('book'), { code: 'failed', message: new RegExp('HTTP ' + denied) });
+  }
 });
 
 test('the same tool accepts a selected record and returns all content alongside the table', async t => {
@@ -283,7 +378,7 @@ test('the same tool accepts a selected record and returns all content alongside 
   });
   document.querySelector('tbody input').click();
   await t.waitFor(() => assert.equal(item?.id, 12));
-  const receipt = await confirmBooking(t, page, { ...order, item: item.id }, { raw: true });
+  const receipt = await page.confirmCall('book', { ...order, item: item.id }, { raw: true });
   assert.deepEqual(receipt, {
     structuredContent: { number: 73, pending: false },
     content: [{ type: 'text', text: '已预留' }],
@@ -327,6 +422,6 @@ test('unreviewed or invalid writes cannot reach the tool through either call or 
     });
     assert.equal(response.ok, false);
   }
-  await assert.rejects(confirmBooking(t, page, { ...order, gift: 'false' }), /gift/);
+  await assert.rejects(page.confirmCall('book', { ...order, gift: 'false' }), /gift/);
   assert.deepEqual(requests, []);
 });

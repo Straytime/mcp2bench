@@ -57,9 +57,10 @@ decides when to call a tool and how to use the result.
   the granted permission. Put fixed values in `args` and list dynamic
   argument names in `inputArgs`. Bind each required argument once.
 - Pass exactly those dynamic names in `inputs`, or omit it for a fixed
-  call. Preserve JSON types, including numbers, booleans, arrays and
-  objects. Use form fields, a selected record, local calculations or a
-  previous result. Keep editing and draft previews local.
+  call. Preserve JSON types, including finite numbers, booleans, arrays
+  and objects. An empty number field gives `NaN` via `valueAsNumber`.
+  Check the field before calling. Use form fields, a selected record,
+  local calculations or a previous result. Keep editing and draft previews local.
 - Start calls from a user interaction. Capture the submitted values,
   then await each step. For each write the outer page shows the source,
   tool and actual arguments for confirmation. Reads skip this step.
@@ -67,8 +68,10 @@ decides when to call a tool and how to use the result.
   parsed JSON text, plain text or `null` when there is no text.
   Use `await bench.call(id, inputs, { raw: true })` for all `content`
   blocks alongside any `structuredContent`, without protocol metadata.
-  Check the business result before continuing. No feedback rule or
-  result link is required.
+  If the tool reports `isError: true`, a raw call rejects with
+  `error.code === 'failed'` and the same content fields on `error.result`.
+  Check the business result before continuing or offering a retry.
+  No feedback rule or result link is required.
 - Catch errors and inspect `error.code`. Keep drafts on `cancelled`.
   On `failed`, show `error.message`, preserve earlier results and let
   the user retry only the failed step. The outer page offers reconnection
@@ -80,8 +83,9 @@ the same authorized GitHub repository. Adapt `source` if needed. The form
 uses the new Issue number from the create receipt or its URL for an
 optional comment and a detail read. GitHub's global `id` is a different
 value. If the comment fails, keep the Issue number and submit just the
-edited comment. For another service, adapt the tools, fields and receipt
-handling together.
+edited comment. If reading details fails, keep the Issue and any posted
+comment visible and retry only the read. For another service, adapt the
+tools, fields and receipt handling together.
 
 ## Interactive reads and excerpts
 

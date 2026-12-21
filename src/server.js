@@ -87,7 +87,7 @@ export async function createRunner({ dataDir = '.workbench', sourcesFile, env = 
           } catch (error) {
             response.writeHead(502, { 'content-type': 'application/json' }).end(JSON.stringify({
               code: error.code === 'no-reply' ? error.code : 'failed',
-              message: error.detail ?? error.message, reconnectUrl: error.reconnectUrl,
+              message: error.detail ?? error.message, reconnectUrl: error.reconnectUrl, result: error.rawResult,
             }));
           }
         } else if (post) {

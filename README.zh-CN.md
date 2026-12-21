@@ -100,7 +100,7 @@ copilot --experimental --add-github-mcp-tool=list_issues \
 
 新脚本用 `calls` 声明工具，通过 `await bench.call(id, inputs)` 调用。独立表单只需 `id`、`title`、`custom` 和 `calls`。每项调用指定唯一的 `id`、来源 `source`、工具 `tool` 和用途 `access`（`"read"` 或 `"write"`）。固定参数放在 `args`，动态参数名列在 `inputArgs`。从草稿、所选记录、本地计算或上一步结果中取值，按声明的参数名传入，保留 JSON 类型。预览和保存时会校验声明，跳过脚本执行。
 
-用户操作后，脚本可以直接读取数据，也可以请求写入。每次写入都要在工作台外层单独确认。脚本在原页拿到结构化结果、解析后的 JSON 或普通文本，自行决定下一步。要同时保留所有内容块和结构化结果，用 `bench.call(id, inputs, { raw: true })`。
+用户操作后，脚本可以直接读取数据，也可以请求写入。每次写入都要在工作台外层单独确认。脚本在原页拿到结构化结果、解析后的 JSON 或普通文本，自行决定下一步。要同时保留所有内容块和结构化结果，用 `bench.call(id, inputs, { raw: true })`。在此模式下，如果工具返回 `isError: true`，调用会抛出错误，`error.code` 为 `failed`。重试前先查看 `error.result`，确认哪些操作已经完成。
 
 已有的 `reads` 和 `bench.read` 仍支持给只读工具传文本参数。查阅台示例用 `bench.quote(text, { title, url, query })` 将摘录放入提问草稿。
 

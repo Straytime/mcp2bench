@@ -1,6 +1,11 @@
 import framePage from './custom-frame.html';
 import { missingReceipt } from './records.js';
 
+function checkNumbers(value) {
+  if (typeof value === 'number' && !Number.isFinite(value)) throw new Error('请输入有效数字。');
+  if (value && typeof value === 'object') Object.values(value).forEach(checkNumbers);
+}
+
 export function mountCustomView(container, custom, { onSelect, onAction, onQuote, confirmCall }) {
   const frame = document.createElement('iframe');
   frame.title = '自定义视图';
@@ -29,7 +34,10 @@ export function mountCustomView(container, custom, { onSelect, onAction, onQuote
       reconnect.remove();
       let review;
       try {
-        if (data.type === 'call') review = await confirmCall(data.id, data.inputs);
+        if (data.type === 'call') {
+          checkNumbers(data.inputs);
+          review = await confirmCall(data.id, data.inputs);
+        }
         const response = await fetch(location.pathname + '/' + data.type, {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ id: data.id, inputs: data.inputs, raw: data.raw, review }),
@@ -40,7 +48,7 @@ export function mountCustomView(container, custom, { onSelect, onAction, onQuote
             reconnect.href = result.reconnectUrl;
             frame.before(reconnect);
           }
-          reply.postMessage({ error: result.message, code: result.code });
+          reply.postMessage({ error: result.message, code: result.code, result: result.result });
           return;
         }
         reply.postMessage({ value: result });

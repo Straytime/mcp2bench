@@ -38,7 +38,10 @@ async function openExample(t, {
     mcp.registerTool('issue_read', {
       annotations: { readOnlyHint: true }, inputSchema: { ...issue, method: z.literal('get') },
     }, () => {
-      if (rejectRead) return { isError: true, content: [{ type: 'text', text: '无读取权限' }] };
+      if (rejectRead) {
+        rejectRead = false;
+        return { isError: true, content: [{ type: 'text', text: '无读取权限' }] };
+      }
       return reply({ number: 42, title: '来自 GitHub 的标题', body, comments, html_url: issueUrl });
     });
   }, {
@@ -179,14 +182,22 @@ test('the host can discover how to use calls in a custom view', async t => {
   assert.match(design, /no-reply/);
 });
 
-test('a failed detail read keeps both receipts visible and never resubmits the comment', async t => {
-  const { find, review, requests } = await openExample(t, { rejectRead: true });
-  find('.primary').click();
-  await review('issue_write');
-  await review('add_issue_comment');
-  await t.waitFor(() => assert.match(find('[role=alert]').textContent, /读取.*无读取权限/));
-  assert.match(find('article').textContent, /已创建 #42/);
-  assert.match(find('article').textContent, /已提交评论/);
-  assert.equal(find('.primary').hidden, true);
-  assert.equal(requests.length, 3);
+test('after a failed detail read the user can retry just the read, with or without a posted comment', async t => {
+  for (const note of [comment, '']) {
+    const { find, type, review, requests } = await openExample(t, { rejectRead: true });
+    type('#comment', note);
+    find('.primary').click();
+    await review('issue_write');
+    if (note) await review('add_issue_comment');
+    await t.waitFor(() => assert.match(find('[role=alert]').textContent, /读取.*无读取权限/));
+    assert.match(find('article').textContent, /已创建 #42/);
+    if (note) assert.match(find('article').textContent, /已提交评论/);
+    const retry = find('button:not([hidden]).primary');
+    assert.match(retry?.textContent ?? '', /重试.*读取/);
+    retry.click();
+    await t.waitFor(() => assert.match(find('article').textContent, /来自 GitHub 的标题/));
+    assert.equal(find('[role=alert]').textContent, '');
+    const writes = note ? ['issue_write', 'add_issue_comment'] : ['issue_write'];
+    assert.deepEqual(requests.map(r => r.name), [...writes, 'issue_read', 'issue_read']);
+  }
 });

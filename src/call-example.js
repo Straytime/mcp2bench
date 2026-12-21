@@ -50,6 +50,7 @@ const heading = find('#heading');
 const error = find('[role=alert]');
 const reset = find('#reset');
 let issue_number;
+let retryRead = false;
 
 fields.oninput = () => {
   if (!issue_number) {
@@ -60,6 +61,7 @@ fields.oninput = () => {
 };
 reset.onclick = () => {
   issue_number = undefined;
+  retryRead = false;
   title.value = body.value = comment.value = '';
   title.readOnly = body.readOnly = comment.readOnly = false;
   submit.hidden = false;
@@ -75,7 +77,7 @@ submit.onclick = async () => {
   if (!title.reportValidity()) return;
   const note = comment.value;
   let step = '创建 Issue';
-  if (issue_number && !note.trim()) return comment.focus();
+  if (issue_number && !retryRead && !note.trim()) return comment.focus();
   fields.disabled = true;
   error.textContent = '';
   try {
@@ -95,25 +97,30 @@ submit.onclick = async () => {
       submit.textContent = '核对评论';
       reset.textContent = '新建另一条';
     }
-    if (note.trim()) {
+    if (!retryRead && note.trim()) {
       step = '添加评论';
       statusLine.textContent = '等待确认评论…';
       const reply = await bench.call('comment', { issue_number, body: note });
       find('#note').textContent = (reply?.id || reply?.url ? '已提交评论' : '请到 GitHub 核对评论') + ' · ' + note;
-      comment.readOnly = submit.hidden = true;
     }
     step = '读取详情';
+    retryRead = true;
+    comment.readOnly = true;
     statusLine.textContent = '正在读取 GitHub 详情…';
     const issue = await bench.call('issue', { issue_number });
     heading.textContent = '#' + issue.number + ' · ' + issue.comments + ' 条评论';
     find('#subject').textContent = issue.title;
     find('#description').textContent = issue.body;
     statusLine.textContent = '已从 GitHub 读取详情。';
+    retryRead = false;
+    submit.hidden = comment.readOnly = !!note.trim();
+    submit.textContent = '核对评论';
   } catch (e) {
     statusLine.textContent = '';
     if (e.code === 'cancelled') {
       statusLine.textContent = issue_number ? '已取消评论，草稿仍可编辑。' : '已取消创建，草稿仍可编辑。';
     } else {
+      if (retryRead) submit.textContent = '重试读取详情';
       if (e.code === 'no-reply') submit.hidden = true;
       error.textContent = step + ' · ' + e.message;
     }

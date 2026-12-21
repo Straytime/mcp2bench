@@ -302,17 +302,11 @@ test('denied writes offer reconnection outside the frame and check permission ag
     custom: { html: '<p>Build</p>', js: 'void 0' },
   } });
   assert.equal(saved.isError, undefined, saved.content[0].text);
-  const { document, custom } = await openWorkbenchPage(t, saved.structuredContent.url);
+  const { document, custom, confirmCall } = await openWorkbenchPage(t, saved.structuredContent.url);
   await t.waitFor(() => assert.ok(custom.defaultView.bench));
-  async function createBuild() {
-    const receipt = custom.defaultView.bench.call('create');
-    await t.waitFor(() => assert.ok(document.querySelector('dialog[open]')));
-    document.querySelector('dialog [type=submit]').click();
-    return receipt;
-  }
 
   denied = true;
-  await assert.rejects(createBuild(), error => {
+  await assert.rejects(confirmCall('create'), error => {
     assert.equal(error.code, 'failed');
     assert.match(error.message, /Authorization rejected/);
     assert.ok(!error.message.includes(connectionUrl) && !error.message.includes(token));
@@ -322,10 +316,10 @@ test('denied writes offer reconnection outside the frame and check permission ag
   assert.equal(link?.href, connectionUrl);
   denied = false;
   await connect(link.href);
-  await assert.rejects(createBuild(), /not enabled for write/);
+  await assert.rejects(confirmCall('create'), /not enabled for write/);
   assert.equal(writes, 0);
   await allowWrite();
-  assert.deepEqual(await createBuild(), { id: 42 });
+  assert.deepEqual(await confirmCall('create'), { id: 42 });
   assert.equal(writes, 1);
   assert.equal(document.querySelector('#custom a'), null);
 });

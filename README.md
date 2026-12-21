@@ -102,7 +102,7 @@ Start with built-in columns, filters and row actions. For a chart, form or diffe
 
 For new custom scripts, use `calls` and `await bench.call(id, inputs)`. A standalone form needs only `id`, `title`, `custom` and `calls`. Give each call a unique `id`, a `source`, a `tool` and `access` of `"read"` or `"write"`. Put constants in `args` and list dynamic argument names in `inputArgs`. Pass an object with exactly those keys in `inputs`. Keep the JSON types of values from the draft, a selected record, a calculation or an earlier result. Preview and save validate the declarations without running the script.
 
-After a user interaction, the script can read data or request a write. The outer page asks for confirmation of each write. The script receives a structured value, parsed JSON or plain text on the same page. Use `bench.call(id, inputs, { raw: true })` to get all content blocks as well as any structured result. The script decides whether to continue.
+After a user interaction, the script can read data or request a write. The outer page asks for confirmation of each write. The script receives a structured value, parsed JSON or plain text on the same page. Use `bench.call(id, inputs, { raw: true })` to get all content blocks as well as any structured result. If the tool reports `isError: true`, a raw call rejects with `error.code === 'failed'`. Check `error.result` for partial results before retrying.
 
 Existing `reads` and `bench.read` still support text inputs for read-only tools. The search example uses `bench.quote(text, { title, url, query })` to add an excerpt to the question draft.
 

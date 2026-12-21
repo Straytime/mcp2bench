@@ -18,7 +18,14 @@ export async function openWorkbenchPage(t, url) {
   t.after(() => window.close());
   const { document } = window;
   const frame = document.querySelector('iframe');
-  return { document, custom: frame && loadCustomFrame(t, frame) };
+  const custom = frame && loadCustomFrame(t, frame);
+  async function confirmCall(id, inputs, options) {
+    const receipt = custom.defaultView.bench.call(id, inputs, options);
+    await t.waitFor(() => assert.ok(document.querySelector('dialog[open]')));
+    document.querySelector('dialog [type=submit]').click();
+    return receipt;
+  }
+  return { document, custom, confirmCall };
 }
 
 function loadCustomFrame(t, frame) {
