@@ -1,3 +1,9 @@
+export function webUrl(value) {
+  if (typeof value !== 'string' || !URL.canParse(value)) return null;
+  const url = new URL(value);
+  return ['http:', 'https:'].includes(url.protocol) ? url.href : null;
+}
+
 export function readPointer(value, path) {
   if (path === '') return value;
   return path.slice(1).split('/').reduce((current, segment) => {

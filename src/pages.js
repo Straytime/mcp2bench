@@ -18,7 +18,8 @@ export function homePage(workbenches) {
 
 let standalone;
 
-export async function workbenchPage({ id, title, query, queries, rowKey, columns = [], rows, calls, actions: allActions = [], filters = [], custom }, searchParams, codexTarget) {
+export async function workbenchPage({ id, title, query, queries, rowKey, columns = [], rows, calls, actions: allActions = [], filters = [], custom, preset }, searchParams, codexTarget) {
+  const interactive = custom || preset;
   const actions = allActions.filter(action => !action.inputArgs);
   const controls = filters.map(({ id, label, path }) => {
     const selected = searchParams.get(id) ?? '';
@@ -26,7 +27,7 @@ export async function workbenchPage({ id, title, query, queries, rowKey, columns
     const options = [...values].filter(value => typeof value === 'string' && value).sort();
     return { id, label, path, selected, options };
   });
-  const visibleRows = custom ? rows : rows.filter(({ record }) => controls.every(({ path, selected }) =>
+  const visibleRows = interactive ? rows : rows.filter(({ record }) => controls.every(({ path, selected }) =>
     selected === '' || readPointer(record, path) === selected));
   const selectionHeading = custom ? '<th scope="col">选择</th>' : '';
   const headings = columns.map(({ label }) => `<th scope="col">${escapeHtml(label)}</th>`).join('');
@@ -39,19 +40,19 @@ export async function workbenchPage({ id, title, query, queries, rowKey, columns
         return `<tr>${radio}${data}${actions.length ? actionCell(id, key, actions, custom) : ''}</tr>`;
       }).join('')
     : `<tr><td colspan="${columnCount}">暂无记录</td></tr>`;
-  const form = controls.length || (custom && (query || queries)) ? filterForm(controls, custom, codexTarget && searchParams.get('_codex')) : '';
+  const form = controls.length || (interactive && (query || queries)) ? filterForm(controls, interactive, codexTarget && searchParams.get('_codex')) : '';
   const table = columns.length ? `<div class="table-scroll"><table><thead><tr>${selectionHeading}${headings}${actionHeading}</tr></thead><tbody>${body}</tbody></table></div>` : '';
   const data = {
-    id, columns, filters, custom, actions: custom ? allActions : undefined,
+    id, columns, filters, custom, preset, actions: custom ? allActions : undefined,
     writes: calls?.filter(call => call.access === 'write'),
     rows: visibleRows.map(({ key, record, source }) => ({
       source, ...(rowKey === undefined ? { rowPosition: Number(key) + 1 } : { key }),
-      ...(custom && { record, filterValues: filters.map(({ path }) => readPointer(record, path)) }),
+      ...(interactive && { record, filterValues: filters.map(({ path }) => readPointer(record, path)) }),
     })),
   };
-  const error = custom ? '<p id="action-error" role="alert" hidden></p>' : '';
-  const views = custom ? `
-    <div class="views">${table}<section id="custom"></section></div>
+  const error = interactive ? '<p id="action-error" role="alert" hidden></p>' : '';
+  const views = interactive ? `
+    ${preset ? '<div id="preset"></div>' : `<div class="views">${table}<section id="custom"></section></div>`}
     <dialog aria-labelledby="review-title">
       <h2 id="review-title"></h2>
       <p class="muted"></p><dl></dl>
@@ -253,19 +254,12 @@ function page(title, body, showHome = false) {
   @media (min-width: 54rem) {
     .views:has(.table-scroll) { grid-template-columns: minmax(0, 3fr) minmax(20rem, 2fr); }
   }
-  .table-scroll, #custom { overflow: auto; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
+  #custom { overflow: auto; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
   .views .table-scroll { max-height: 65vh; }
   #custom iframe { display: block; width: 100%; height: 65vh; border: 0; }
   #custom [role=alert] { margin: 1rem; }
-  table { width: 100%; border-collapse: collapse; }
-  /* Whole-pixel row heights keep long scrolled tables aligned in PNG crops. */
-  th, td { padding: 13px 1rem; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
-  @media (max-width: 32rem) { th, td { padding-inline: .5rem; } }
-  th { background: #eef3f0; position: sticky; top: 0; white-space: nowrap; color: var(--muted); font-size: .875rem; }
-  tr:has(input:checked) { background: var(--selected); }
-  td input[type=radio] { width: 1rem; height: 1rem; cursor: pointer; }
-  tr:last-child td { border-bottom: 0; }
-  tbody a { overflow-wrap: anywhere; }
+  #preset .table-scroll { max-height: 52vh; }
+  #preset tbody tr[data-key] { cursor: pointer; }
   .row-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
   #ask {
     position: sticky; bottom: var(--space); z-index: 1;

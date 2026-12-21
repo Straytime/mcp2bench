@@ -323,7 +323,7 @@ function createWorkbenchMcp({ sources, store, baseUrl, codex, selections }) {
     const { columns, filters, actions, rows } = await readTable(workbench, sources);
     return {
       ...codex.connect(summary(workbench), extra), columns, filters, actions,
-      rows: rows.map(({ key, source, cells, record }) => ({ key, source, cells, ...(workbench.custom && { record }) })),
+      rows: rows.map(({ key, source, cells, record }) => ({ key, source, cells, ...((workbench.custom || workbench.preset) && { record }) })),
     };
   }, { format: webLink });
   return mcp;

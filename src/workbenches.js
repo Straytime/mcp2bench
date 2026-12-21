@@ -6,10 +6,10 @@ import { Script } from 'node:vm';
 import { transform } from 'esbuild';
 import { parseFragment } from 'parse5';
 import { z } from 'zod';
-import { missingReceipt, readPointer, reviewAction, reviewCall } from './records.js';
+import { missingReceipt, readPointer, reviewAction, reviewCall, webUrl } from './records.js';
 import { normalizeSavedSource, sourceLabel, sourceReference } from './sources.js';
 
-export { readPointer };
+export { readPointer, webUrl };
 
 export const identifier = z.string().regex(/^[a-z0-9][a-z0-9-]*$/).describe('Stable lowercase URL slug with digits and hyphens.');
 export const pointer = z.string().regex(/^(?:\/(?:[^~]|~[01])*)?$/)
@@ -69,6 +69,25 @@ function hasDuplicateIds(items = []) {
   return new Set(items.map(item => item.id)).size !== items.length;
 }
 
+const label = z.string().trim().min(1);
+const field = z.strictObject({ label, path: pointer });
+const columns = z.array(field.extend({
+  type: z.enum(['text', 'link']).optional().describe('Text by default; link renders a web address.'),
+})).min(1);
+const component = z.strictObject({ label: label.optional() });
+const preset = z.discriminatedUnion('type', [
+  component.extend({ type: z.enum(['row', 'stack', 'grid']), get children() { return z.array(preset).min(1); } }),
+  component.extend({ type: z.literal('split'), get children() { return z.array(preset).length(2); } }),
+  component.extend({
+    type: z.literal('tabs'),
+    get tabs() { return z.array(z.strictObject({ label, content: preset })).min(1); },
+  }),
+  component.extend({ type: z.literal('list'), fields: z.array(field).min(1) }),
+  component.extend({ type: z.enum(['table', 'detail']), fields: columns }),
+  component.extend({ type: z.enum(['text', 'status']), path: pointer.optional(), value: z.string().optional() })
+    .refine(({ value, path }) => (value === undefined) !== (path === undefined), 'Provide either value or path.'),
+]);
+
 export const workbenchSchema = z.strictObject({
   id: identifier,
   title: z.string().trim().min(1),
@@ -85,23 +104,23 @@ export const workbenchSchema = z.strictObject({
     css: z.string().optional(),
     js: z.string().min(1),
   }).optional().describe('Isolated browser view. See get_workbench_design for the API and styles. Requires rowKey with query or queries.'),
-  columns: z.array(z.strictObject({
-    label: z.string().trim().min(1),
-    path: pointer,
-    type: z.enum(['text', 'link']).optional().describe('Text by default; link renders a web address.'),
-  })).min(1).optional().describe('Built-in table, optionally alongside custom. Omit only for a full custom view.'),
+  preset: preset.optional().describe('Compose built-in components for query records and shared selection.'),
+  columns: columns.optional().describe('Built-in table, optionally alongside custom. For a preset table use fields instead.'),
   filters: z.array(z.strictObject({
     id: identifier.describe('Unique URL parameter name for this filter.'),
     label: z.string().trim().min(1),
     path: pointer.describe('Path to a string field on each record.'),
   })).optional().describe('Dropdown filters populated with the current records, such as repository or branch.'),
   actions: z.array(actionSchema).optional().describe('Row actions shown on the saved workbench. Requires a stable rowKey.'),
-}).superRefine(({ actions, calls, columns, custom, filters, queries, query, reads, rowKey }, context) => {
-  if (!columns && !custom) {
-    context.addIssue({ code: 'custom', path: ['columns'], message: 'Provide columns or a custom view.' });
+}).superRefine(({ actions, calls, columns, custom, filters, preset, queries, query, reads, rowKey }, context) => {
+  if (!columns && !custom && !preset) {
+    context.addIssue({ code: 'custom', path: ['columns'], message: 'Provide columns, a preset or a custom view.' });
   }
-  if (custom && (query || queries) && rowKey === undefined) {
-    context.addIssue({ code: 'custom', path: ['rowKey'], message: 'A custom view requires a stable rowKey.' });
+  if (preset && (columns || custom || actions?.length)) {
+    context.addIssue({ code: 'custom', path: ['preset'], message: 'Use preset without columns, custom or row actions.' });
+  }
+  if ((custom || preset) && (query || queries) && rowKey === undefined) {
+    context.addIssue({ code: 'custom', path: ['rowKey'], message: 'A custom or preset view requires a stable rowKey.' });
   }
   if (query && queries) {
     context.addIssue({ code: 'custom', path: ['queries'], message: 'Provide only one of query or queries.' });
@@ -147,7 +166,7 @@ async function readRecords(query, sources) {
 }
 
 export async function readTable(workbench, sources) {
-  const { id, title, query, queries = query ? [query] : [], rowKey, columns = [], filters, custom } = workbench;
+  const { id, title, query, queries = query ? [query] : [], rowKey, columns = [], filters, custom, preset } = workbench;
   const records = (await Promise.all(queries.map(async item =>
     (await readRecords(item, sources)).map(record => ({ record, source: item.source }))))).flat();
   const keys = new Set();
@@ -162,7 +181,7 @@ export async function readTable(workbench, sources) {
     return { key, record, source, cells: columns.map(({ path }) => readPointer(record, path) ?? null) };
   });
   const actions = workbench.actions?.map(({ id, label }) => ({ id, label }));
-  return { id, title, columns, rows, ...(custom && { custom }), ...(filters?.length && { filters }), ...(actions?.length && { actions }) };
+  return { id, title, columns, rows, ...(custom && { custom }), ...(preset && { preset }), ...(filters?.length && { filters }), ...(actions?.length && { actions }) };
 }
 
 function checkControlTags(node) {
@@ -193,6 +212,28 @@ async function validateCustom({ html, css, js }) {
   }
 }
 
+function* components(component) {
+  yield component;
+  for (const child of component.children ?? []) yield* components(child);
+  for (const tab of component.tabs ?? []) yield* components(tab.content);
+}
+
+function validatePreset(preset, rows) {
+  const parts = [...components(preset)];
+  const selectable = parts.some(({ type }) => type === 'list' || type === 'table');
+  for (const part of parts) {
+    if (!selectable && (part.type === 'detail' || part.path !== undefined)) {
+      throw new Error(`Preset "${part.label ?? part.type}" needs a list or table to select a record.`);
+    }
+    const fields = part.fields ?? (part.path !== undefined ? [part] : []);
+    for (const { label, path } of fields) {
+      if (rows.length && rows.every(row => readPointer(row.record, path) === undefined)) {
+        throw new Error(`Preset "${label ?? part.type}" has no field at path "${path}".`);
+      }
+    }
+  }
+}
+
 export async function previewWorkbench(workbench, sources) {
   if (workbench.custom) await validateCustom(workbench.custom);
   for (const binding of [...(workbench.reads ?? []), ...(workbench.calls ?? [])]) {
@@ -204,6 +245,7 @@ export async function previewWorkbench(workbench, sources) {
     }
   }
   const table = await readTable(workbench, sources);
+  if (workbench.preset) validatePreset(workbench.preset, table.rows);
   for (const column of table.columns) {
     if (table.rows.length && table.rows.every(row => readPointer(row.record, column.path) === undefined)) {
       throw new Error(`Column "${column.label}" has no field at path "${column.path}".`);
@@ -225,7 +267,7 @@ export async function previewWorkbench(workbench, sources) {
       }
     }
   }
-  return { ...table, rows: table.rows.map(({ key, cells, record }) => ({ key, cells, ...(workbench.custom && { record }) })) };
+  return { ...table, rows: table.rows.map(({ key, cells, record }) => ({ key, cells, ...((workbench.custom || workbench.preset) && { record }) })) };
 }
 
 const callRequest = z.strictObject({
@@ -272,12 +314,6 @@ export async function runRowAction(workbench, action, rowKey, sources, request =
   }
   const url = webUrl(readPointer(result.value, action.resultUrlPath));
   return url ? { status: 'success', url } : { status: 'unknown' };
-}
-
-export function webUrl(value) {
-  if (typeof value !== 'string' || !URL.canParse(value)) return null;
-  const url = new URL(value);
-  return ['http:', 'https:'].includes(url.protocol) ? url.href : null;
 }
 
 function normalizeSavedSources(workbench) {

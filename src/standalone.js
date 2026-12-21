@@ -1,10 +1,11 @@
 import { mountComposer } from './composer.js';
 import { mountCustomView } from './custom-view.js';
+import { mountPreset } from './preset.js';
 import { reviewAction, reviewCall, visibleRows } from './records.js';
 
 const data = JSON.parse(document.querySelector('#view-data').textContent);
 const composer = mountComposer(data);
-if (data.custom) mountViews(data, composer.quote);
+if (data.custom || data.preset) mountViews(data, composer.quote);
 
 function mountViews(data, onQuote) {
   const { id, custom, rows, actions } = data;
@@ -15,9 +16,11 @@ function mountViews(data, onQuote) {
   const dialog = document.querySelector('dialog');
   const error = document.querySelector('#action-error');
   const form = dialog.querySelector('form');
-  const view = mountCustomView(document.querySelector('#custom'), custom, {
-    onSelect: select, onAction: requestAction, onQuote, confirmCall,
-  });
+  const view = data.preset
+    ? mountPreset(document.querySelector('#preset'), data.preset, { onSelect: select })
+    : mountCustomView(document.querySelector('#custom'), custom, {
+        onSelect: select, onAction: requestAction, onQuote, confirmCall,
+      });
   let visible;
   let selectedKey = null;
   let pending;
