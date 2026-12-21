@@ -9,7 +9,7 @@ import { guide } from './design.js';
 import { actionPage, homePage, messagePage, sourceConnectionPage, workbenchPage } from './pages.js';
 import { sourceConnectionPath, sourceConnectionRequest, sourceEndpoint } from './source-connections.js';
 import { createSources, sourceReference } from './sources.js';
-import { createWorkbenchStore, identifier, previewWorkbench, readTable, runCall, runRowAction, workbenchSchema } from './workbenches.js';
+import { createWorkbenchStore, identifier, previewWorkbench, publicRows, readTable, runCall, runRowAction, workbenchSchema } from './workbenches.js';
 
 export async function createRunner({ dataDir = '.workbench', sourcesFile, env = process.env, cursorSdk } = {}) {
   const sources = await createSources(sourcesFile, env, dataDir, source =>
@@ -264,7 +264,7 @@ function manualCredential(fields) {
 
 function createWorkbenchMcp({ sources, store, baseUrl, codex, selections }) {
   const mcp = new McpServer({ name: 'mcp2bench', version: '0.1.0' }, {
-    instructions: 'To build a workbench, list external tools and preview relevant reads. Prefer built-in columns, filters and row actions. Use get_workbench_design before adding custom views. To edit, begin with get_workbench. Preview the draft, then save and share its web address. On save or open, share collaborationUrl for this conversation when available. If a source needs a connection or tool permissions, share its local connection URL. Ask the user to return to the same task after connecting and reuse the same source reference. Ask the user to enable only verified read-only tools for queries when annotations are missing. For custom reads or writes, declare calls and use bench.call on user interaction. A standalone form needs no rows. Each write requires separate confirmation in the saved view.',
+    instructions: 'To build a workbench, list external tools and preview relevant reads. Use columns for simple tables. For layouts, interactive reads or forms, get a preset from get_workbench_design. Request section design before adding custom views. To edit, begin with get_workbench. Preview the draft, then save and share its web address. On save or open, share collaborationUrl for this conversation when available. If a source needs a connection or tool permissions, share its local connection URL. Ask the user to return to the same task after connecting and reuse the same source reference. Ask the user to enable only verified read-only tools for queries when annotations are missing. Declare calls for preset controls or custom bench.call on user interaction. A standalone form needs no rows. Each write requires separate confirmation in the saved view.',
   });
   const summary = ({ id, title }) => ({ id, title, url: `${baseUrl}/workbenches/${id}` });
   const webLink = ({ title, url, collaborationUrl }) => collaborationUrl
@@ -289,7 +289,9 @@ function createWorkbenchMcp({ sources, store, baseUrl, codex, selections }) {
     tool: z.string(),
     args: z.record(z.string(), z.unknown()).optional(),
   }, async inputs => ({ value: await sources.read(inputs) }));
-  registerTool(mcp, 'get_workbench_design', 'Read DESIGN.md, shared CSS and runnable examples for a chart (example), interactive search with excerpts (searchExample), a row action with inputs (actionExample) and a standalone form using bench.call for two confirmed writes and a read (callExample). Prefer built-in configuration. Read this before adding custom views.', {}, async () => guide);
+  registerTool(mcp, 'get_workbench_design', 'Request section searchPreset (OpenAI Docs with excerpts), buildPreset (failed builds to GitHub Issue) or issuePreset (blank Issue form and optional comment). Use the named object as workbench. Replace YOUR-OWNER and YOUR-REPO throughout. Request design (DESIGN.md) for components and custom APIs, css for shared styles, or example, actionExample, searchExample or callExample for custom views. Omit section for everything.', {
+    section: z.enum(Object.keys(guide)).optional(),
+  }, async ({ section }) => section ? { [section]: guide[section] } : guide);
   registerTool(mcp, 'get_workbench', 'Read the complete saved definition to edit and preview it under the same id.', { id: identifier }, async ({ id }) => ({
     workbench: await load(id),
   }));
@@ -320,10 +322,11 @@ function createWorkbenchMcp({ sources, store, baseUrl, codex, selections }) {
   }));
   registerTool(mcp, 'open_workbench', 'Read current data from a saved workbench. Link to collaborationUrl when available, otherwise url.', { id: identifier }, async ({ id }, extra) => {
     const workbench = await load(id);
-    const { columns, filters, actions, rows } = await readTable(workbench, sources);
+    const table = await readTable(workbench, sources);
+    const { columns, filters, actions } = table;
     return {
       ...codex.connect(summary(workbench), extra), columns, filters, actions,
-      rows: rows.map(({ key, source, cells, record }) => ({ key, source, cells, ...(workbench.custom && { record }) })),
+      rows: publicRows(table, { includeSource: true }),
     };
   }, { format: webLink });
   return mcp;

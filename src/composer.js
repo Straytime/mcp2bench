@@ -22,8 +22,21 @@ export function mountComposer(data) {
   }
 
   const draft = mountDraft(data, refresh);
+  const excerpt = form.querySelector('#annotate-quote');
+  excerpt?.addEventListener('mousedown', event => event.preventDefault());
+  excerpt?.addEventListener('click', () => {
+    const selection = document.getSelection();
+    const section = selection.anchorNode?.parentElement?.closest('[data-component]');
+    if (!section?.contains(selection.focusNode) || !selection.toString().trim()) {
+      announce(status, '请先在工作台中选中要摘录的文字。', 'alert');
+      return;
+    }
+    draft.quote(selection.toString(), section.quoteContext ?? { title: section.querySelector(':scope > h2')?.textContent });
+  });
+
   function setBusy(busy) {
     draft.setBusy(busy);
+    if (excerpt) excerpt.disabled = busy;
     submit.disabled = busy || !draft.valid();
     if (copy) copy.disabled = submit.disabled;
   }

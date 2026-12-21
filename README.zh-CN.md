@@ -47,7 +47,7 @@ codex mcp add mcp2bench --url http://127.0.0.1:4321/mcp
 
 Agent 用 `list_source_tools` 找到运行器能调用的工具，用 `preview_source_tool` 查看真实返回，再调用 `preview_workbench_draft` 和 `save_workbench`。宿主提示确认时，允许这次保存。保存后的地址可以直接在浏览器打开，也可以用 `list_workbenches` 找回。
 
-固定查询、自定义调用、按需读取和行操作都使用 `list_source_tools` 返回的 `source`。通过本机连接页接入的服务使用保存的来源引用。在 `sources.local.json` 中配置的 HTTP MCP 使用配置中的名称，例如 `"openai-docs"`。Copilot 使用由 `adapter` 和 `id` 组成的不透明引用，绑定选定的连接和账号。
+无论是固定查询、按需调用还是行操作，都使用 `list_source_tools` 返回的 `source`。通过本机连接页接入的服务使用保存的来源引用。在 `sources.local.json` 中配置的 HTTP MCP 使用配置中的名称，例如 `"openai-docs"`。Copilot 使用由 `adapter` 和 `id` 组成的不透明引用，绑定选定的连接和账号。
 
 ### 直连远程 MCP
 
@@ -90,19 +90,33 @@ copilot --experimental --add-github-mcp-tool=list_issues \
 
 想在同一张工作台反复换词搜索，可以用同一个连接给 Agent 这条需求。
 
-> 用 MCP2bench 搭一张 OpenAI 文档查阅台，让我输入关键词搜索，在原页点开章节，选一段原文交给 Agent。请用 `get_workbench_design` 的 `searchExample`，先预览再保存，给我网页地址。
+> 用 MCP2bench 搭一张 OpenAI 文档查阅台，让我输入关键词搜索，在原页点开章节，选一段原文交给 Agent。请用 `get_workbench_design` 的 `searchPreset`，先预览再保存，给我网页地址。
 
-搜索 `MCP Streamable HTTP`，点开章节，选中一段正文后点击「引用选中段落」。在下方核对摘录、标题、链接和提交时的搜索词，可补充问题，再发送或复制。换搜 `Structured Outputs` 无需重新搭台。重开原地址时，搜索框恢复为空。
+搜索 `MCP Streamable HTTP`，点开章节，选中一段正文后点击「摘录选中文字」。在下方核对摘录、标题、链接和提交时的搜索词，可补充问题，再发送或复制。换搜 `Structured Outputs` 无需重新搭台。重开原地址时，搜索框恢复为空。
 
-## 添加自定义视图或输入框
+## 用预置组件搭台
 
-优先用内置的列、筛选和行操作。需要图表、表单或特殊布局时，让 Agent 调用 `get_workbench_design`，获取 [DESIGN.md](DESIGN.md)、共用样式、图表示例 `example`、交互查询示例 `searchExample`、行操作示例 `actionExample` 和独立表单示例 `callExample`。
+简单表格可直接用 `columns`、`filters` 和行操作。需要交互时，让 Agent 用下表中的 `section` 调用 `get_workbench_design`。取出返回的同名配置，按 `list_source_tools` 的结果核对每个 `source`，再作为 `workbench` 传给 `preview_workbench_draft` 和 `save_workbench`。
+
+| `section` | 工作台 ID | 可以做什么 |
+| --- | --- | --- |
+| `searchPreset` | `openai-docs` | 搜索文档、打开章节并摘录原文。 |
+| `buildPreset` | `github-builds` | [选择失败构建并创建排查单](#搭建-github-发布排查台)。 |
+| `issuePreset` | `github-issue-form` | [预览新 Issue 并按需追加评论](#从空白表单创建-github-issue-并追加评论)。 |
+
+在 `preset` 中把列表、表格与详情、正文、状态组合起来。控件可以横排、纵排，也可以放入网格、分栏、标签页或表单。固定查询用 `query` 或 `queries`，并提供唯一的 `rowKey`。搜索、选择和按钮按需触发的工具用 `calls` 声明。空白表单可以没有初始记录。预览和保存只执行固定查询。
+
+例如要把文档查阅台改成上下排列，用 `get_workbench` 读回定义，只把 `preset.children[1].type` 从 `split` 改成 `stack`。保留子组件、调用和 ID，预览、保存后用 `open_workbench` 重开原地址。输入、选择和调用结果仅在当前页面保留。
+
+## 添加自定义视图
+
+需要图表、特殊计算或预置组件未提供的交互时，用 `custom` 单独搭台或配合 `columns` 使用。选择 `preset` 时，省略这两项。将 `section` 设为 `design` 可查看 [DESIGN.md](DESIGN.md)，设为 `css` 可查看两种视图已加载的共用样式。省略 `section` 则返回完整指南，包括图表示例 `example`、交互查询示例 `searchExample`、行操作示例 `actionExample` 和独立表单示例 `callExample`。
 
 新脚本用 `calls` 声明工具，通过 `await bench.call(id, inputs)` 调用。独立表单只需 `id`、`title`、`custom` 和 `calls`。每项调用指定唯一的 `id`、来源 `source`、工具 `tool` 和用途 `access`（`"read"` 或 `"write"`）。固定参数放在 `args`，动态参数名列在 `inputArgs`。从草稿、所选记录、本地计算或上一步结果中取值，按声明的参数名传入，保留 JSON 类型。预览和保存时会校验声明，跳过脚本执行。
 
 用户操作后，脚本可以直接读取数据，也可以请求写入。每次写入都要在工作台外层单独确认。脚本在原页拿到结构化结果、解析后的 JSON 或普通文本，自行决定下一步。要同时保留所有内容块和结构化结果，用 `bench.call(id, inputs, { raw: true })`。在此模式下，如果工具返回 `isError: true`，调用会抛出错误，`error.code` 为 `failed`。重试前先查看 `error.result`，确认哪些操作已经完成。
 
-已有的 `reads` 和 `bench.read` 仍支持给只读工具传文本参数。查阅台示例用 `bench.quote(text, { title, url, query })` 将摘录放入提问草稿。
+已有的 `reads` 和 `bench.read` 仍支持给只读工具传文本参数。自定义视图示例 `searchExample` 用 `bench.quote(text, { title, url, query })` 将摘录放入提问草稿。
 
 1. 使用 `query` 或 `queries` 时，设置稳定的 `rowKey`。保留 `columns` 就能在表格旁添加 `custom`，省略 `columns` 即可自定义整页主内容。用 `bench.subscribe` 展示筛选后的记录，用 `bench.select(key)` 选中记录。
 2. 配置行操作时，从 `list_source_tools` 选择已授权的动作工具。固定参数放在 `args`，当前行的字段用 `rowArgs` 映射。按备注示例声明 `inputArgs: ["note"]` 后，按钮可调用 `bench.requestAction("add-note", { note: textarea.value })`。第一个参数是动作 ID。独立网页会展示目标和参数，用户确认后才提交。工作台包含自定义视图时，点击表格行按钮也需要确认。
@@ -127,15 +141,15 @@ copilot --experimental --add-github-mcp-tool=list_issues \
 
 将下面请求中的 `YOUR-OWNER/YOUR-REPO` 换成测试仓库。
 
-> 用 MCP2bench 的 `list_source_tools` 确认来源 `github` 可用 `issue_write` 和 `add_issue_comment` 写入，用 `issue_read` 读取。取 `get_workbench_design` 的 `callExample`，把每项调用的 owner 和 repo 都改成 `YOUR-OWNER/YOUR-REPO`。预览并保存空白表单，给我地址。由我在网页提交。
+> 用 MCP2bench 的 `list_source_tools` 确认来源 `github` 可用 `issue_write` 和 `add_issue_comment` 写入，用 `issue_read` 读取。取 `get_workbench_design` 的 `issuePreset`，把每项调用和回执链接的目标仓库都改成 `YOUR-OWNER/YOUR-REPO`。预览并保存空白表单，给我地址。由我在网页提交。
 
-填写标题、正文和可选的评论。可以在本地预览、编辑或清空草稿。点击「核对并创建」，确认创建内容。填写了评论时，页面会从创建回执或其中的链接取得新 Issue 编号，请你单独确认评论。提交后原页会从 GitHub 读回标题、正文和评论数。点击「新建另一条」或重开原地址，就能从空白表单开始。
+填写标题、正文和可选的评论，草稿预览在本地实时更新。点击「核对并创建 Issue」，核对仓库和参数后确认。收到回执后可直接打开新 Issue。需要评论时，点击「核对并添加评论」单独确认，表单会从创建回执或其中的链接取得新 Issue 编号。点击「读取 Issue 详情」从 GitHub 读回标题、正文、链接和评论数。重开原地址即可从空白表单开始。
 
-取消会保留草稿。评论被拒时可修改内容，点击「核对评论」只重试这一步。没收到写入回执或取不到编号时，先到 GitHub 核对，再决定是否重试。核对方法见[验收](#验收)。
+取消会保留草稿。评论被拒时可以修改内容，只重试评论。没收到写入回执或取不到编号时，先到 GitHub 核对，再决定是否重试。核对方法见[验收](#验收)。
 
 ## 搭建 GitHub 发布排查台
 
-创建有源仓库 Actions 读权限和目标仓库 Issues 写权限的 GitHub 令牌，将其放入启动运行器的环境变量 `GITHUB_MCP_TOKEN`。[GitHub 令牌设置](https://github.com/settings/personal-access-tokens)
+创建有源仓库 Actions 读权限和目标仓库 Issues 读写权限的 GitHub 令牌，将其放入启动运行器的环境变量 `GITHUB_MCP_TOKEN`。[GitHub 令牌设置](https://github.com/settings/personal-access-tokens)
 
 在 `sources.local.json` 中加入下面的连接，然后重启运行器。保留配置里的环境变量引用。通过 `write` 列表允许已保存工作台上的动作调用 `issue_write`。已配置上方表单时，将原连接的 `X-MCP-Toolsets` 改为 `actions,issues`，保留原来的 `write` 列表。
 
@@ -152,14 +166,20 @@ copilot --experimental --add-github-mcp-tool=list_issues \
 }
 ```
 
-用 `list_source_tools` 检查 `actions_list` 和 `issue_write`。运行器会提示缺少的环境变量，或指出授权出错的连接。工具未声明只读时，可以用可选的 `read` 列表补充已确认只读的工具名。[GitHub MCP Server](https://github.com/github/github-mcp-server)
+用 `list_source_tools` 检查 `actions_list`、`issue_read` 和 `issue_write`。运行器会提示缺少的环境变量，或指出授权出错的连接。工具未声明只读时，可以用可选的 `read` 列表补充已确认只读的工具名。[GitHub MCP Server](https://github.com/github/github-mcp-server)
 
 在请求中把 `YOUR-OWNER/YOUR-REPO` 换成你有写权限的目标仓库。
 
-> 用 MCP2bench 搭一张发布排查台，汇总 `openai/codex` 和 `microsoft/vscode` 各自最近 20 条失败构建，展示仓库、分支和原构建链接，按仓库或分支筛选。每行可以在 `YOUR-OWNER/YOUR-REPO` 创建排查单，正文带该行的原构建链接。先预览，再保存并给我地址。
+> 用 MCP2bench 的 `get_workbench_design` 取 `buildPreset`。保留 `openai/codex` 构建查询，把所有 Issue 调用和回执链接的目标仓库改成 `YOUR-OWNER/YOUR-REPO`。预览、保存并给我地址，由我在网页提交。
+
+按分支或事件筛选，选中失败构建，核对来源链接。点击「核对并创建 Issue」，检查目标仓库、标题和正文后确认。标题取自构建的 `display_title`，正文是这条构建的 `html_url`。可以打开回执链接，也可以点击「读取 Issue 详情」回读。
+
+示例从 `blocking-ci.yml` 最近完成的 30 次构建中筛出失败项。如果没有失败项，选一条近期有失败记录的工作流，更新查询中的 `resource_id`。
 
 <details>
-<summary>查看工作台定义示例</summary>
+<summary>另一个例子，使用带行操作的表格汇总两个仓库</summary>
+
+> 用 MCP2bench 汇总 `openai/codex` 和 `microsoft/vscode` 各自最近完成的 20 次构建中的失败项，按仓库或分支筛选。每行可以在 `YOUR-OWNER/YOUR-REPO` 创建排查单，正文带该行的原构建链接。先预览，再保存并给我地址。
 
 ```json
 {
@@ -175,9 +195,10 @@ copilot --experimental --add-github-mcp-tool=list_issues \
           "owner": "openai",
           "repo": "codex",
           "perPage": 20,
-          "workflow_runs_filter": { "status": "failure" }
+          "workflow_runs_filter": { "status": "completed" }
         },
         "resultPath": "/workflow_runs",
+        "where": { "path": "/conclusion", "equals": "failure" },
         "rowFields": { "repository": "openai/codex" }
       },
       {
@@ -188,9 +209,10 @@ copilot --experimental --add-github-mcp-tool=list_issues \
           "owner": "microsoft",
           "repo": "vscode",
           "perPage": 20,
-          "workflow_runs_filter": { "status": "failure" }
+          "workflow_runs_filter": { "status": "completed" }
         },
         "resultPath": "/workflow_runs",
+        "where": { "path": "/conclusion", "equals": "failure" },
         "rowFields": { "repository": "microsoft/vscode" }
       }
     ],
@@ -224,7 +246,7 @@ copilot --experimental --add-github-mcp-tool=list_issues \
 }
 ```
 
-`queries` 按声明顺序合并记录，单次查询用 `query`。`rowFields` 补上源工具省略的字段，例如仓库名。示例给 GitHub MCP 传入 `workflow_runs_filter.status: "failure"`。如果要查询已完成的构建再在运行器内筛选，使用 `status: "completed"` 和 `where: { "path": "/conclusion", "equals": "failure" }`。
+`queries` 按声明顺序合并记录，单次查询用 `query`。`rowFields` 补上源工具省略的字段，例如仓库名。示例用 `workflow_runs_filter.status: "completed"` 查询已完成的构建，运行器再用 `where` 保留 `/conclusion` 等于 `"failure"` 的记录。每个仓库可能返回 0 到 20 条记录。
 
 数组和字段路径采用 JSON Pointer。省略 `resultPath` 时使用工具的整个返回值。筛选选项来自当前记录的文本字段。动作的 `args` 提供固定值，`rowArgs` 从点击的记录取值。用原构建链接这类在整张表中稳定且唯一的字段作 `rowKey`。
 
@@ -255,17 +277,17 @@ copilot --experimental --add-github-mcp-tool=list_issues \
 }
 ```
 
-上面的 GitHub 发布排查台直接在动作上配置 `resultUrlPath: "/url"`，用于打开新建的 Issue。沿用这一配置的工作台仍能从原地址打开和使用。动作配置了 `feedback` 时，结果页的文字和链接由匹配的规则决定。
+上面汇总两个仓库的表格直接在动作上配置 `resultUrlPath: "/url"`，用于打开新建的 Issue。沿用这一配置的工作台仍能从原地址打开和使用。动作配置了 `feedback` 时，结果页的文字和链接由匹配的规则决定。
 
 ## 使用已保存的工作台
 
-让 Agent 用 `open_workbench` 打开已保存的工作台。发布排查台的 ID 是 `release-triage`。在宿主内置浏览器或本地浏览器中打开返回的链接。收藏页面加载后地址栏里的地址。这个地址和 `list_workbenches` 返回的链接都不绑定对话。
+让 Agent 用 `open_workbench` 打开已保存的工作台。构建排查示例的 ID 是 `github-builds`，汇总两个仓库的表格是 `release-triage`。在宿主内置浏览器或本地浏览器中打开返回的链接。收藏页面加载后地址栏里的地址。这个地址和 `list_workbenches` 返回的链接都不绑定对话。
 
 当 Codex 提供对话编号时，`save_workbench` 和 `open_workbench` 还会返回临时协作链接 `collaborationUrl`。通过它打开网页，即可向本次对话提问。链接有效期为 8 小时，运行器重启后立即失效。筛选不会改变收件方。要换对话或更新链接，请在目标对话里让 Codex 重新打开工作台。
 
 当表格和自定义视图在同一页时，从任意一处选择记录，两处都会同步更新。筛掉已选记录后，两处都会清空选择。
 
-在发布排查台按仓库或分支筛选后，选择一条失败构建并点击「创建排查单」。打开 GitHub 结果链接，核对 Issue 正文里的构建链接。如果结果不确定，先到 GitHub 核对再重试。
+在汇总两个仓库的表格按仓库或分支筛选后，选择一条失败构建并点击「创建排查单」。打开 GitHub 结果链接，核对 Issue 正文里的构建链接。如果结果不确定，先到 GitHub 核对再重试。
 
 用相同的数据目录、连接配置和端口重启运行器。原地址仍能打开已保存的工作台，并从数据源读取当前数据。
 
@@ -275,7 +297,8 @@ copilot --experimental --add-github-mcp-tool=list_issues \
 
 可以只发选区，也可以补充说明。
 
-- 「点选元素」会高亮单元格、整行、表头、链接、筛选器或整个自定义视图。要带上自定义视图中的记录，请先选中记录，再点选视图。选区保留标注时的记录和筛选条件。
+- 「摘录选中文字」保留在同一预置组件内选中的原文和已配置的来源信息。
+- 「点选元素」会高亮预置组件、单元格、整行、表头、链接、筛选器或整个自定义视图。要带上自定义视图中的记录，请先选中记录，再点选视图。选区保留标注时的记录和筛选条件。
 - 「框选区域」只预览并分享矩形内的 PNG。隔离的自定义视图无法截图，请改用点选。
 
 再次点选或框选可换选。「清除选区」移除选区，按 Esc 退出标注并保留草稿。核对预览后再发送或复制。消息会附上临时引用，接入同一运行器的 Agent 可用 `read_workbench_selection` 读取选区内容或原始 PNG。引用在 10 分钟后或运行器重启时失效。
@@ -294,14 +317,14 @@ copilot --experimental --add-github-mcp-tool=list_issues \
 
 `npm test` 使用本地模拟的外部 MCP 和 jsdom，从公开的 MCP 和网页入口验证预览、保存、筛选、按需读取、失败重试、双向选择、复制摘录和问题、动作参数校验及重启后重开。调用测试在本机模拟逐次确认、取消、评论被拒、回执丢失和回读失败，不写入 GitHub。测试用临时程序记录 Codex 命令参数。核对实际收件时，用两条 Codex 对话分别打开同一张工作台，等本轮回复结束，再从两个网页发送不同的问题，到各自的原对话核对消息和回复。
 
-在 Cursor 本地工作区让 Agent 先搭表格，再用 `get_workbench_design` 添加自定义视图。打开独立网页，分别从表格和自定义视图选择记录，筛掉所选记录后检查两处是否都取消选择。省略表格后再验一次。对带文本的操作，先取消并确认没有写入，再对已授权的测试记录确认一次，到来源核对内容和次数。
+在 Cursor 本地工作区让 Agent 先搭表格，再用 `get_workbench_design` 添加自定义视图。打开独立网页，分别从表格和自定义视图选择记录，筛掉所选记录后检查两处是否都取消选择。省略表格后再验一次。对带文本的操作，在核对时取消并确认没有写入。
 
-用 `node --test test/openai-docs.live.js` 联网验证公开 OpenAI 文档 MCP 的固定表格和交互查询。网页使用 jsdom，剪贴板由测试模拟。桌面验收时，在 Cursor 本地工作区让 Agent 搭建交互示例，从独立网页用鼠标选择原文并复制问题，粘贴到接入同一运行器的对话。请 Agent 用 `read_workbench_selection` 读回，与预览逐项核对原文、来源和搜索词，再从原地址重新搜索。[完整验收步骤](docs/openai-docs-workbench.md)
+用 `node --test test/openai-docs.live.js` 联网验证公开 OpenAI 文档 MCP 的固定表格、预置查阅台和自定义查询示例。网页使用 jsdom，剪贴板由测试模拟。
 
-真实写回时，在 Cursor 本地工作区让 Agent 用已授权的私有测试仓库搭建 [GitHub 表单](#从空白表单创建-github-issue-并追加评论)。
+在 Cursor 本地工作区让 Agent 预览、保存并重开上面三套预置示例，分别在宽窄窗口检查独立网页。在 `searchPreset` 换词搜索、点开结果并摘录一段原文。将复制的问题粘贴到接入同一运行器的对话，请 Agent 用 `read_workbench_selection` 读回，逐项核对原文、标题、链接和提交时的搜索词。再试点选组件、框选截图和附注。只改布局后从原地址重新搜索。[完整查阅台验收步骤](docs/openai-docs-workbench.md)
 
-1. 打开独立网页，填写唯一标题、正文和评论，第一次核对时取消。确认草稿仍在，GitHub 中没有这条 Issue。
-2. 再次核对仓库和创建参数，确认一次。下一次核对时，检查目标仓库一致，数字参数 `issue_number` 与新 Issue 链接里的编号一致，再确认一次评论。
-3. 对照工作台和 GitHub，确认只有一条匹配的 Issue，且该 Issue 下只有一条匹配的评论。逐字核对标题、正文和评论。也可用相同编号调用 `issue_read`，将 `method` 分别设为 `get` 和 `get_comments`。重开工作台原地址，确认数量不变。
+两套 GitHub 示例共用已授权的私有测试仓库，真实验收合计只创建两条 Issue 和一条评论。
 
-验收发布排查台时，在 GitHub 核对生成的 Issue。重启后从原地址换一条构建再次核对写回。
+1. 在 `buildPreset` 选择一条失败构建。第一次核对时取消，确认没有写入。再次核对目标、标题和来源链接，确认一次，读回 Issue 并与 GitHub 对照。
+2. 在 `issuePreset` 填写唯一标题、正文和评论，第一次核对时取消。确认草稿仍在，GitHub 中没有匹配的 Issue。确认创建一次。单独核对评论，检查目标仓库一致，数字参数 `issue_number` 与新 Issue 链接里的编号一致，再确认一次评论。
+3. 读回第二条 Issue。在 GitHub 逐字核对两条 Issue 及第二条下的唯一评论。也可分别用 `issue_read` 的 `get` 和 `get_comments` 核对。重启运行器，重开原地址，确认数量不变。

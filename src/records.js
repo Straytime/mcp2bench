@@ -1,3 +1,9 @@
+export function webUrl(value) {
+  if (typeof value !== 'string' || !URL.canParse(value)) return null;
+  const url = new URL(value);
+  return ['http:', 'https:'].includes(url.protocol) ? url.href : null;
+}
+
 export function readPointer(value, path) {
   if (path === '') return value;
   return path.slice(1).split('/').reduce((current, segment) => {
@@ -12,11 +18,16 @@ export function visibleRows(rows, filters) {
   return rows.filter(row => filters.every(({ value }, index) => !value || row.filterValues[index] === value));
 }
 
-function validateInputs({ inputArgs, access }, inputs) {
+export function inputNames({ inputArgs = [] }) {
+  return Array.isArray(inputArgs) ? inputArgs : Object.keys(inputArgs);
+}
+
+function validateInputs(binding, inputs) {
+  const names = inputNames(binding);
   if (Object.prototype.toString.call(inputs) !== '[object Object]') throw new Error('请提供参数对象。');
   for (const [name, value] of Object.entries(inputs)) {
-    if (!inputArgs?.includes(name)) throw new Error(`未声明输入参数 "${name}"。`);
-    if (!access && typeof value !== 'string') throw new Error(`参数 "${name}" 必须是文本。`);
+    if (!names.includes(name)) throw new Error(`未声明输入参数 "${name}"。`);
+    if (!binding.access && typeof value !== 'string') throw new Error(`参数 "${name}" 必须是文本。`);
   }
 }
 
@@ -26,7 +37,7 @@ export function missingReceipt() {
 
 export function reviewCall(binding, inputs) {
   validateInputs(binding, inputs);
-  for (const name of binding.inputArgs ?? []) {
+  for (const name of inputNames(binding)) {
     if (!Object.hasOwn(inputs, name)) throw new Error(`缺少输入参数 "${name}"。`);
   }
   if (binding.access === 'write') {

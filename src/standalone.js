@@ -1,10 +1,11 @@
 import { mountComposer } from './composer.js';
 import { mountCustomView } from './custom-view.js';
+import { mountPreset } from './preset.js';
 import { reviewAction, reviewCall, visibleRows } from './records.js';
 
 const data = JSON.parse(document.querySelector('#view-data').textContent);
 const composer = mountComposer(data);
-if (data.custom) mountViews(data, composer.quote);
+if (data.custom || data.preset) mountViews(data, composer.quote);
 
 function mountViews(data, onQuote) {
   const { id, custom, rows, actions } = data;
@@ -15,9 +16,11 @@ function mountViews(data, onQuote) {
   const dialog = document.querySelector('dialog');
   const error = document.querySelector('#action-error');
   const form = dialog.querySelector('form');
-  const view = mountCustomView(document.querySelector('#custom'), custom, {
-    onSelect: select, onAction: requestAction, onQuote, confirmCall,
-  });
+  const view = data.preset
+    ? mountPreset(document.querySelector('#preset'), data, { onSelect: select, replaceRows, confirmCall })
+    : mountCustomView(document.querySelector('#custom'), custom, {
+        onSelect: select, onAction: requestAction, onQuote, confirmCall,
+      });
   let visible;
   let selectedKey = null;
   let pending;
@@ -97,6 +100,7 @@ function mountViews(data, onQuote) {
     error.hidden = true;
     data.current = visible.find(row => row.key === selectedKey);
     if (!data.current) selectedKey = null;
+    if (count) count.textContent = visible.length || rows.length || filters.length ? `${visible.length} 条记录` : '';
     if (clear) clear.hidden = selectedKey === null;
     for (const { key, radio } of visible) {
       if (radio) radio.checked = key === selectedKey;
@@ -104,9 +108,14 @@ function mountViews(data, onQuote) {
     view.update(visible, selectedKey);
   }
 
+  function replaceRows(next) {
+    visible = next;
+    selectedKey = null;
+    updateSelection();
+  }
+
   function filterRows() {
     visible = visibleRows(rows, filters);
-    if (count) count.textContent = `${visible.length} 条记录`;
     if (body) {
       body.replaceChildren(...visible.map(row => row.line));
       if (!visible.length) {

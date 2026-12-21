@@ -83,6 +83,24 @@ export async function startSource(t, registerTools, { token, apiKey, rejectCall 
   return new URL('/mcp', await listen(t, server)).href;
 }
 
+export async function startBuilds(t, records) {
+  const url = await startSource(t, mcp => {
+    mcp.registerTool('list_builds', { annotations: { readOnlyHint: true } }, () => ({
+      content: [{ type: 'text', text: JSON.stringify(records) }],
+    }));
+  });
+  const { client } = await startRunner(t, { sources: { ci: { url } } });
+  return { client, records };
+}
+
+export async function assertInvalidWorkbench(client, workbench, diagnostic) {
+  for (const tool of ['preview_workbench_draft', 'save_workbench']) {
+    const result = await call(client, tool, { workbench });
+    assert.equal(result.isError, true, result.content[0].text);
+    assert.match(result.content[0].text, diagnostic);
+  }
+}
+
 export function call(client, name, args) {
   return client.callTool({ name, arguments: args });
 }

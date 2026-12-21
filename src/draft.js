@@ -1,7 +1,7 @@
 import { mountCrop } from './crop.js';
 import { announce } from './notice.js';
 
-const labels = { cell: '单元格', row: '整行', link: '链接', header: '表头', filter: '筛选', custom: '自定义视图' };
+const labels = { cell: '单元格', row: '整行', link: '链接', header: '表头', filter: '筛选', custom: '自定义视图', component: '组件' };
 
 function elementTargets({ rows, columns, filters, custom }) {
   const targets = new WeakMap();
@@ -45,7 +45,19 @@ function elementTargets({ rows, columns, filters, custom }) {
     }
     register(handle, { type: 'row', ...identity, cells }, line);
   });
-  return element => targets.get(element.closest('[data-annotation-target]'));
+  return element => {
+    const section = element.closest('[data-component]');
+    if (!section) return targets.get(element.closest('[data-annotation-target]'));
+    return { section, highlight: element.closest('[data-key]') ?? section };
+  };
+}
+
+function visibleContent(node) {
+  if (node.hidden) return '';
+  if (node.nodeType === Node.TEXT_NODE) return node.textContent;
+  if (node.tagName === 'SELECT') return node.selectedOptions[0]?.textContent;
+  if (node.tagName === 'TEXTAREA' || node.tagName === 'INPUT' && node.type !== 'radio') return node.value;
+  return Array.from(node.childNodes, visibleContent).filter(Boolean).join('\n');
 }
 
 export function mountDraft(data, onChange) {
@@ -104,8 +116,19 @@ export function mountDraft(data, onChange) {
     onChange();
   }
 
-  function choose({ context, highlight }) {
+  function choose({ context, section, highlight }) {
     if (pick.disabled) return;
+    if (section) {
+      const key = highlight.dataset.key;
+      const row = key === undefined ? section.row : section.rows.find(row => row.key === key);
+      const label = section.querySelector(':scope > h2')?.textContent;
+      const value = Array.from(highlight.children).filter(node => node.tagName !== 'H2')
+        .map(visibleContent).filter(Boolean).join('\n');
+      context = {
+        type: 'component', component: section.dataset.component, label, value, ...section.quoteContext,
+        ...(row && { rowKey: row.key, source: row.source, record: row.record }),
+      };
+    }
     const params = new URLSearchParams(location.search);
     const filters = {};
     for (const { id } of data.filters) {
@@ -118,7 +141,7 @@ export function mountDraft(data, onChange) {
     }
     const value = context.filter ? highlight.querySelector('select').selectedOptions[0].textContent : context.value;
     const record = context.rowKey ? `记录 ${context.rowKey}` : context.rowPosition ? `原表第 ${context.rowPosition} 行` : '';
-    const label = [labels[context.type], context.column?.label, context.filter?.label, value, record];
+    const label = [context.label ?? labels[context.type], context.column?.label, context.filter?.label, value, record];
     if (context.type === 'custom') label.push(...Object.values(filters));
     select({ workbench: data.id, filters, ...context, value }, label.filter(Boolean).join(' · '), highlight);
   }
@@ -150,7 +173,8 @@ export function mountDraft(data, onChange) {
       return;
     }
     if (!content.contains(event.target) || event.key === 'Tab') return;
-    if (event.target.matches('select, input')) event.preventDefault();
+    event.stopPropagation();
+    if (event.target.matches('select, input, textarea')) event.preventDefault();
     if (mode === 'element' && event.target.matches('input[type=radio]') && ['ArrowUp', 'ArrowDown'].includes(event.key)) {
       const row = event.target.closest('tr');
       const next = event.key === 'ArrowDown' ? row.nextElementSibling : row.previousElementSibling;
@@ -165,7 +189,7 @@ export function mountDraft(data, onChange) {
       const candidate = target(event.target);
       if (mode === 'element' && candidate) choose(candidate);
     }
-  });
+  }, true);
 
   content.addEventListener('auxclick', event => {
     if (mode) event.preventDefault();
