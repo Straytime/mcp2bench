@@ -72,6 +72,7 @@ export async function workbenchPage({ id, title, query, queries, rowKey, columns
         <span id="ask-status" role="status">${codexTarget ? '' : '未关联对话，复制后请粘贴。'}</span>
       </div>
       <div id="annotation-controls">
+        ${preset ? '<button type="button" id="annotate-quote">摘录选中文字</button>' : ''}
         <button type="button" id="annotate-element" aria-pressed="false">点选元素</button>
         <button type="button" id="annotate-region" aria-pressed="false">框选区域</button>
         <button type="button" id="cancel-annotation" hidden>退出标注</button>
@@ -278,7 +279,7 @@ function page(title, body, showHome = false) {
   [data-annotation-mode=region] :is(a, input, select, button) { cursor: inherit; }
   :is([data-annotation-mode=element], [data-annotation-mode=region]) #custom iframe { pointer-events: none; }
   [data-annotation-mode=element] .row-picker { display: table-cell; }
-  [data-annotation-mode=element] :is([data-annotation-target], a, input, select, button) { cursor: crosshair; }
+  [data-annotation-mode=element] :is([data-annotation-target], [data-component], a, input, select, textarea, button) { cursor: crosshair; }
   [data-annotation-hover] { outline: 2px dashed var(--accent); outline-offset: -2px; }
   [data-annotation-selected] { outline: 2px solid var(--accent); outline-offset: -2px; background-color: var(--selected); }
   a:is([data-annotation-hover], [data-annotation-selected]) { outline-offset: 2px; }
