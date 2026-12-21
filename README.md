@@ -33,7 +33,7 @@ Open the local project you want to use for the agent chat. Add the `mcp2bench` e
 
 1. Connect the service under MCP in your Cursor Dashboard. Ask the Agent to use that connector by its exact Dashboard name. The Agent passes it as `cursorConnector` to `request_source_connection`. The Agent can use the name shown in the host when it matches the Dashboard entry. [Cursor Dashboard](https://cursor.com/dashboard)
 2. If the runner needs to confirm your Cursor account, open the local connection page shared by the Agent. Choose the option to connect your Cursor account, open the official Cursor sign-in link, and approve the account there. Return to the local page to check the connector and account.
-3. On that page, allow writes only for the tools you intend to use as row actions. When a tool lacks a read-only annotation, enable it for queries only if you have verified it is read-only. Return to the same chat and tell the Agent the source is ready.
+3. On that page, allow writes only for tools the workbench needs. When a tool lacks a read-only annotation, enable it for queries only if you have verified it is read-only. Return to the same chat and tell the Agent the source is ready.
 
 Saved workbenches use the confirmed Cursor connector and account while the runner is online. You can close the Cursor chat. If the service was configured only on the desktop or the Dashboard connector is unavailable, use the direct MCP steps below on the same connection page.
 
@@ -49,7 +49,7 @@ To send questions from a workbench, keep the original Codex conversation open. S
 
 The agent uses `list_source_tools` to find the runner's connected tools and `preview_source_tool` to inspect live results. It then calls `preview_workbench_draft` and `save_workbench`. Approve the save if the agent host prompts you. The saved address opens directly in a browser. Use `list_workbenches` to find it again.
 
-Use the `source` from `list_source_tools` in queries, on-demand reads and actions. Connections made through the local page use their saved source reference. HTTP MCPs set up in `sources.local.json` use the configured name, such as `"openai-docs"`. Copilot sources use an opaque reference with `adapter` and `id` tied to the selected connection and account.
+Use the `source` from `list_source_tools` in queries, custom calls, on-demand reads and row actions. Connections made through the local page use their saved source reference. HTTP MCPs set up in `sources.local.json` use the configured name, such as `"openai-docs"`. Copilot sources use an opaque reference with `adapter` and `id` tied to the selected connection and account.
 
 ### Connect a remote MCP directly
 
@@ -98,19 +98,48 @@ Search for `MCP Streamable HTTP`, open a chapter and select a passage. Click the
 
 ## Add a custom view or an input
 
-Start with built-in columns, filters and row actions. For a chart, a form or a different layout, ask the agent to call `get_workbench_design`. It returns [DESIGN.md](DESIGN.md), the shared CSS, a chart `example`, the interactive `searchExample` and an `actionExample` with a note form.
+Start with built-in columns, filters and row actions. For a chart, form or different layout, ask the agent to call `get_workbench_design`. It returns [DESIGN.md](DESIGN.md), the shared CSS, a chart `example`, an interactive `searchExample`, an `actionExample` for adding a note to a row and a standalone `callExample`.
 
-For an input-driven view, declare `reads` with a unique `id`, a `source` and a read-only `tool` for each call. Use `args` for constants. List the names of text arguments in `inputArgs`. Their values can come from user input or a previous read. The view can start without a fixed query or row key. Preview and save check the declarations. The view calls `await bench.read(id, inputs)` on interaction and `bench.quote(text, { title, url, query })` to add an excerpt to the question draft.
+For new custom scripts, use `calls` and `await bench.call(id, inputs)`. A standalone form needs only `id`, `title`, `custom` and `calls`. Give each call a unique `id`, a `source`, a `tool` and `access` of `"read"` or `"write"`. Put constants in `args` and list dynamic argument names in `inputArgs`. Pass an object with exactly those keys in `inputs`. Keep the JSON types of values from the draft, a selected record, a calculation or an earlier result. Preview and save validate the declarations without running the script.
+
+After a user interaction, the script can read data or request a write. The outer page asks for confirmation of each write. The script receives a structured value, parsed JSON or plain text on the same page. Use `bench.call(id, inputs, { raw: true })` to get all content blocks as well as any structured result. The script decides whether to continue.
+
+Existing `reads` and `bench.read` still support text inputs for read-only tools. The search example uses `bench.quote(text, { title, url, query })` to add an excerpt to the question draft.
 
 1. With `query` or `queries`, use a stable `rowKey`. Keep `columns` alongside `custom` or omit them for a full custom view. Use `bench.subscribe` to render filtered rows and `bench.select(key)` to select one.
-2. Choose an authorized action from `list_source_tools`. Bind fixed arguments in `args` and record fields in `rowArgs`. For a text field, declare `inputArgs: ["note"]` and call `bench.requestAction("add-note", { note: textarea.value })` using the action ID and field name from the example. The standalone page asks you to confirm the target and arguments before submission. This also applies to table row buttons when the workbench includes a custom view.
+2. For a row action, choose an authorized tool from `list_source_tools`. Bind fixed arguments in `args` and record fields in `rowArgs`. For a text field, declare `inputArgs: ["note"]` and call `bench.requestAction("add-note", { note: textarea.value })` using the action ID and field name from the example. The standalone page asks you to confirm the target and arguments before submission. This also applies to table row buttons when the workbench includes a custom view.
 3. For edits, start with `get_workbench`. Call `preview_workbench_draft` and then `save_workbench` with the original ID to keep the address. Open it in a browser to test the script.
+
+## Create a GitHub issue and add a comment
+
+Use an authorized private test repository. Set `GITHUB_MCP_TOKEN` in the runner environment to a token with Issues read and write access there. Add the connection below to `sources.local.json` and restart the runner. If you already use the release triage configuration, just add `add_issue_comment` to its `write` list. [GitHub token settings](https://github.com/settings/personal-access-tokens)
+
+```json
+{
+  "github": {
+    "url": "https://api.githubcopilot.com/mcp/",
+    "headers": {
+      "Authorization": "Bearer ${GITHUB_MCP_TOKEN}",
+      "X-MCP-Toolsets": "issues"
+    },
+    "write": ["issue_write", "add_issue_comment"]
+  }
+}
+```
+
+Replace `YOUR-OWNER/YOUR-REPO` in this prompt with the test repository.
+
+> In MCP2bench, use `list_source_tools` to verify that `github` can write with `issue_write` and `add_issue_comment` and read with `issue_read`. Use `callExample` from `get_workbench_design`. Set the owner and repo in every call to `YOUR-OWNER/YOUR-REPO`. Preview and save the blank form and share its address. Leave submissions to me.
+
+Type a title, body and optional comment. You can edit, preview and clear the draft locally. Choose **核对并创建** (review and create). If you included a comment, the form takes the new issue number from the receipt or its URL and asks you to review the comment separately. The page reads back the title, body and comment count. Choose **新建另一条** (new issue) for a blank form. Reopening the address also starts with a blank draft.
+
+Cancellation keeps the draft. If the comment is rejected, edit it and choose **核对评论** (review comment) to retry only that step. If the write receipt or issue number is missing, check GitHub before trying again. See [Verification](#verification) for the source checks.
 
 ## Build a GitHub release triage workbench
 
 Create a GitHub token with Actions read access to the source repositories and Issues write access to the destination repository. Set it as `GITHUB_MCP_TOKEN` in the environment that starts the runner. [GitHub token settings](https://github.com/settings/personal-access-tokens)
 
-Add the following connection to `sources.local.json` and restart the runner. Keep the environment variable reference in the file. The `write` list enables `issue_write` for saved workbench actions.
+Add the following connection to `sources.local.json` and restart the runner. Keep the environment variable reference in the file. The `write` list enables `issue_write` for saved workbench actions. If you already configured the form above, change its `X-MCP-Toolsets` to `actions,issues` and keep the existing `write` list.
 
 ```json
 {
@@ -238,7 +267,7 @@ When Codex supplies a conversation ID, `save_workbench` and `open_workbench` als
 
 When a table and a custom view share a page, selecting a record in either view updates both. Filtering out the selected record clears the selection.
 
-In the GitHub example, filter by repository or branch, select a failed run, and choose **Create triage issue**. Open the result link on GitHub and verify that the issue body contains the selected build URL. If the result is uncertain, check GitHub before retrying.
+In the release triage example, filter by repository or branch, select a failed run, and choose **Create triage issue**. Open the result link on GitHub and verify that the issue body contains the selected build URL. If the result is uncertain, check GitHub before retrying.
 
 Reuse the same data directory, source configuration, and port after a restart. The same address opens the saved workbench and reads current data from its sources.
 
@@ -263,10 +292,16 @@ Pick again to replace the selection, use **Clear selection** to remove it or pre
 
 ## Verification
 
-`npm test` checks preview, saving, filtering, interactive reads, error recovery, shared selection, copying excerpts and questions, action validation and reopening after a restart. It uses local MCP sources and jsdom. A temporary test executable records Codex command arguments. To verify receipt, open the same workbench from two Codex conversations. After each turn ends, send different questions from the two browser pages and check each reply in the original conversation.
+`npm test` checks preview, saving, filtering, interactive reads, error recovery, shared selection, copying excerpts and questions, action validation and reopening after a restart. It uses local MCP sources and jsdom. The call tests simulate separate confirmations, cancellation, a rejected comment, a lost receipt and a failed read without writing to GitHub. A temporary test executable records Codex command arguments. To verify receipt, open the same workbench from two Codex conversations. After each turn ends, send different questions from the two browser pages and check each reply in the original conversation.
 
 In a local Cursor workspace, ask the Agent to build a table, then add a custom view using `get_workbench_design`. Open the standalone URL, select a row from each view and filter it out. Check that both selections clear. Repeat with a full custom view. For a text action, cancel first and verify no change. Confirm once on an authorized test record and check the exact text at the source.
 
 Run `node --test test/openai-docs.live.js` to check the fixed table and interactive view against the public OpenAI Docs MCP. The test uses jsdom and a simulated clipboard. For desktop acceptance, have the agent build the interactive example in a local Cursor workspace. Open its standalone link in a browser, drag to select text and copy the question. Paste it into a chat connected to the same runner. Ask the agent to call `read_workbench_selection` and compare the text, source and submitted query with the preview. Reopen the address and search again.
 
-For GitHub write-back acceptance, use an authorized test repository and check the resulting issue on GitHub. Restart the runner and use the same workbench address to repeat the check on another build.
+For a live [GitHub form](#create-a-github-issue-and-add-a-comment) check, ask the Agent in a local Cursor workspace to build the example. Use an authorized private test repository.
+
+1. Open the standalone URL, enter a unique title, body and comment, then cancel the first review. Check that the draft remains and GitHub has no matching issue.
+2. Review the repository and creation arguments, then confirm once. Check that the next review names the same repository and uses the number from the new issue URL as a numeric `issue_number`. Confirm the comment once.
+3. Compare the page with GitHub. Check for one matching issue and one matching comment on that issue. Verify the title, body and exact comment text. You can also use `issue_read` with `method` set to `get` and `get_comments` for that number. Reopen the address and verify the counts stay the same.
+
+For release triage, verify the issue on GitHub. Restart the runner and use the same workbench address to repeat the check on another build.

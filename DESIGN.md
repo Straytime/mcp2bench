@@ -3,8 +3,9 @@
 Use the built-in columns, filters and row actions first. Add `custom` for a
 visualization, an input or a layout that the table cannot express. Start with
 the returned `example` for a chart, `searchExample` for interactive reading,
-or `actionExample` for a confirmed write. Discover tools with
-`list_source_tools` and adapt the example to real `preview_source_tool` results.
+`actionExample` for a row action or `callExample` for a standalone form with
+two writes and a read. Discover tools with `list_source_tools`. Use
+`preview_source_tool` to inspect relevant read results.
 
 ## Layout and style
 
@@ -14,7 +15,7 @@ or `actionExample` for a confirmed write. Discover tools with
 - Keep `columns` for a table with a companion view. Omit `columns` for a full
   custom view. With `query` or `queries`, either layout needs a unique,
   stable `rowKey` such as `/id`. An input-only view can start with just
-  `id`, `title`, `custom` and `reads`.
+  `id`, `title`, `custom` and `calls`.
   Use flexible widths and wrapping. The companion stacks below the table on
   narrow screens.
 - The returned CSS is already loaded in both areas. Inherit the system font,
@@ -41,13 +42,51 @@ with `textContent` and keep user input outside elements replaced on updates.
   to clear. Filtering out the current row also clears the selection.
 
 Use `get_workbench({ id })` to edit an existing definition.
-`preview_workbench_draft` checks syntax and tool contracts. It runs fixed
-queries and skips the custom script and on-demand reads. Use `save_workbench`
-with the same ID to keep the address. Check interaction in the saved view.
+Both `preview_workbench_draft` and `save_workbench` check syntax and tool
+contracts and run fixed queries. They skip custom scripts and on-demand
+calls. Save with the same ID to keep the address. Check interaction in
+the saved view.
+
+## Read and write from a custom view
+
+Use `calls` and `await bench.call(id, inputs)` for new scripts. The view
+decides when to call a tool and how to use the result.
+
+- Give each call a unique `id`. Copy `source` and `tool` from
+  `list_source_tools`. Set `access` to `"read"` or `"write"` according to
+  the granted permission. Put fixed values in `args` and list dynamic
+  argument names in `inputArgs`. Bind each required argument once.
+- Pass exactly those dynamic names in `inputs`, or omit it for a fixed
+  call. Preserve JSON types, including numbers, booleans, arrays and
+  objects. Use form fields, a selected record, local calculations or a
+  previous result. Keep editing and draft previews local.
+- Start calls from a user interaction. Capture the submitted values,
+  then await each step. For each write the outer page shows the source,
+  tool and actual arguments for confirmation. Reads skip this step.
+- A resolved call returns `structuredContent` when present, otherwise
+  parsed JSON text, plain text or `null` when there is no text.
+  Use `await bench.call(id, inputs, { raw: true })` for all `content`
+  blocks alongside any `structuredContent`, without protocol metadata.
+  Check the business result before continuing. No feedback rule or
+  result link is required.
+- Catch errors and inspect `error.code`. Keep drafts on `cancelled`.
+  On `failed`, show `error.message`, preserve earlier results and let
+  the user retry only the failed step. The outer page offers reconnection
+  when available. On `no-reply` the write may have succeeded. Stop and
+  ask the user to check the source before retrying. Never retry automatically.
+
+In `callExample`, replace `YOUR-OWNER` and `YOUR-REPO` in every call with
+the same authorized GitHub repository. Adapt `source` if needed. The form
+uses the new Issue number from the create receipt or its URL for an
+optional comment and a detail read. GitHub's global `id` is a different
+value. If the comment fails, keep the Issue number and submit just the
+edited comment. For another service, adapt the tools, fields and receipt
+handling together.
 
 ## Interactive reads and excerpts
 
-For a reusable search, start with `searchExample`. It works with a configured
+The existing `reads` and `bench.read` API supports text inputs for read-only
+searches. The reusable `searchExample` works with a configured
 `openai-docs` source. For other tasks, preview both the search and a detail
 call using fields from an actual result.
 
@@ -64,7 +103,7 @@ call using fields from an actual result.
   and the query that produced the result. This replaces the excerpt in the
   question draft. The user reviews it and decides whether to send or copy.
 
-## Workbench actions
+## Built-in row actions
 
 Use the returned `actionExample` for a working note form. Adapt its
 `source`, `tool` and parameters to a writable entry from `list_source_tools`.

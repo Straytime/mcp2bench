@@ -264,7 +264,7 @@ function manualCredential(fields) {
 
 function createWorkbenchMcp({ sources, store, baseUrl, codex, selections }) {
   const mcp = new McpServer({ name: 'mcp2bench', version: '0.1.0' }, {
-    instructions: 'To build a workbench, list external tools, preview a source read and prefer built-in columns and filters. Use get_workbench_design before adding custom views. To edit, begin with get_workbench. Preview the draft, then save and share its web address. On save or open, share collaborationUrl for this conversation when available. If a source needs a connection or tool permissions, share its local connection URL. Ask the user to return to the same task after connecting and reuse the same source reference. Ask the user to enable only verified read-only tools for queries when annotations are missing. Use writable tools only as row actions on saved workbenches.',
+    instructions: 'To build a workbench, list external tools and preview relevant reads. Prefer built-in columns, filters and row actions. Use get_workbench_design before adding custom views. To edit, begin with get_workbench. Preview the draft, then save and share its web address. On save or open, share collaborationUrl for this conversation when available. If a source needs a connection or tool permissions, share its local connection URL. Ask the user to return to the same task after connecting and reuse the same source reference. Ask the user to enable only verified read-only tools for queries when annotations are missing. For custom reads or writes, declare calls and use bench.call on user interaction. A standalone form needs no rows. Each write requires separate confirmation in the saved view.',
   });
   const summary = ({ id, title }) => ({ id, title, url: `${baseUrl}/workbenches/${id}` });
   const webLink = ({ title, url, collaborationUrl }) => collaborationUrl
@@ -289,14 +289,14 @@ function createWorkbenchMcp({ sources, store, baseUrl, codex, selections }) {
     tool: z.string(),
     args: z.record(z.string(), z.unknown()).optional(),
   }, async inputs => ({ value: await sources.read(inputs) }));
-  registerTool(mcp, 'get_workbench_design', 'Read DESIGN.md, shared CSS and runnable examples for a chart, interactive search with excerpts (searchExample) and a confirmed action with text inputs. Prefer built-in configuration. Read this before adding custom views.', {}, async () => guide);
+  registerTool(mcp, 'get_workbench_design', 'Read DESIGN.md, shared CSS and runnable examples for a chart (example), interactive search with excerpts (searchExample), a row action with inputs (actionExample) and a standalone form using bench.call for two confirmed writes and a read (callExample). Prefer built-in configuration. Read this before adding custom views.', {}, async () => guide);
   registerTool(mcp, 'get_workbench', 'Read the complete saved definition to edit and preview it under the same id.', { id: identifier }, async ({ id }) => ({
     workbench: await load(id),
   }));
-  registerTool(mcp, 'preview_workbench_draft', 'Check a draft with live read-only queries without saving or executing custom code.', {
+  registerTool(mcp, 'preview_workbench_draft', 'Validate declarations and run fixed queries without saving, running custom code or invoking on-demand calls.', {
     workbench: workbenchSchema,
   }, async ({ workbench }) => previewWorkbench(workbench, sources));
-  registerTool(mcp, 'save_workbench', 'Validate a workbench with live reads, save it under its stable id, and share its collaborationUrl when available, otherwise url.', {
+  registerTool(mcp, 'save_workbench', 'Check declarations and run fixed queries, then save under the stable id. On-demand calls run in the saved view. Share collaborationUrl when available, otherwise url.', {
     workbench: workbenchSchema,
   }, async ({ workbench }, extra) => {
     await previewWorkbench(workbench, sources);

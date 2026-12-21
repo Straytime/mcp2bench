@@ -47,7 +47,7 @@ codex mcp add mcp2bench --url http://127.0.0.1:4321/mcp
 
 Agent 用 `list_source_tools` 找到运行器能调用的工具，用 `preview_source_tool` 查看真实返回，再调用 `preview_workbench_draft` 和 `save_workbench`。宿主提示确认时，允许这次保存。保存后的地址可以直接在浏览器打开，也可以用 `list_workbenches` 找回。
 
-固定查询、按需读取和动作都使用 `list_source_tools` 返回的 `source`。通过本机连接页接入的服务使用保存的来源引用。在 `sources.local.json` 中配置的 HTTP MCP 使用配置中的名称，例如 `"openai-docs"`。Copilot 使用由 `adapter` 和 `id` 组成的不透明引用，绑定选定的连接和账号。
+固定查询、自定义调用、按需读取和行操作都使用 `list_source_tools` 返回的 `source`。通过本机连接页接入的服务使用保存的来源引用。在 `sources.local.json` 中配置的 HTTP MCP 使用配置中的名称，例如 `"openai-docs"`。Copilot 使用由 `adapter` 和 `id` 组成的不透明引用，绑定选定的连接和账号。
 
 ### 直连远程 MCP
 
@@ -96,19 +96,48 @@ copilot --experimental --add-github-mcp-tool=list_issues \
 
 ## 添加自定义视图或输入框
 
-优先用内置的列、筛选和行操作。需要图表、输入框或特殊布局时，让 Agent 调用 `get_workbench_design`，获取 [DESIGN.md](DESIGN.md)、共用样式、图表示例 `example`、交互查询示例 `searchExample` 和带备注表单的 `actionExample`。
+优先用内置的列、筛选和行操作。需要图表、表单或特殊布局时，让 Agent 调用 `get_workbench_design`，获取 [DESIGN.md](DESIGN.md)、共用样式、图表示例 `example`、交互查询示例 `searchExample`、行操作示例 `actionExample` 和独立表单示例 `callExample`。
 
-如果页面要等用户输入后再查询，在 `reads` 中为每项调用声明唯一的 `id`、来源 `source` 和只读工具 `tool`，可省略固定查询和行键。常量放在 `args`。由用户输入或从上次结果取得的文本参数，在 `inputArgs` 中列出参数名。预览和保存会检查这些声明。用户操作时，自定义视图通过 `await bench.read(id, inputs)` 读取数据，用 `bench.quote(text, { title, url, query })` 将摘录放入提问草稿。
+新脚本用 `calls` 声明工具，通过 `await bench.call(id, inputs)` 调用。独立表单只需 `id`、`title`、`custom` 和 `calls`。每项调用指定唯一的 `id`、来源 `source`、工具 `tool` 和用途 `access`（`"read"` 或 `"write"`）。固定参数放在 `args`，动态参数名列在 `inputArgs`。从草稿、所选记录、本地计算或上一步结果中取值，按声明的参数名传入，保留 JSON 类型。预览和保存时会校验声明，跳过脚本执行。
+
+用户操作后，脚本可以直接读取数据，也可以请求写入。每次写入都要在工作台外层单独确认。脚本在原页拿到结构化结果、解析后的 JSON 或普通文本，自行决定下一步。要同时保留所有内容块和结构化结果，用 `bench.call(id, inputs, { raw: true })`。
+
+已有的 `reads` 和 `bench.read` 仍支持给只读工具传文本参数。查阅台示例用 `bench.quote(text, { title, url, query })` 将摘录放入提问草稿。
 
 1. 使用 `query` 或 `queries` 时，设置稳定的 `rowKey`。保留 `columns` 就能在表格旁添加 `custom`，省略 `columns` 即可自定义整页主内容。用 `bench.subscribe` 展示筛选后的记录，用 `bench.select(key)` 选中记录。
-2. 从 `list_source_tools` 选择已授权的动作工具。固定参数放在 `args`，当前行的字段用 `rowArgs` 映射。按备注示例声明 `inputArgs: ["note"]` 后，按钮可调用 `bench.requestAction("add-note", { note: textarea.value })`。第一个参数是动作 ID。独立网页会展示目标和参数，用户确认后才提交。工作台包含自定义视图时，点击表格行按钮也需要确认。
+2. 配置行操作时，从 `list_source_tools` 选择已授权的动作工具。固定参数放在 `args`，当前行的字段用 `rowArgs` 映射。按备注示例声明 `inputArgs: ["note"]` 后，按钮可调用 `bench.requestAction("add-note", { note: textarea.value })`。第一个参数是动作 ID。独立网页会展示目标和参数，用户确认后才提交。工作台包含自定义视图时，点击表格行按钮也需要确认。
 3. 修改已有工作台时，先用 `get_workbench` 取回定义。调用 `preview_workbench_draft` 预览，再用原 ID 调用 `save_workbench` 保存，地址保持不变。打开网页检查脚本交互。
+
+## 从空白表单创建 GitHub Issue 并追加评论
+
+使用已授权的私有测试仓库。将有该仓库 Issues 读写权限的令牌放在运行器环境变量 `GITHUB_MCP_TOKEN` 里。在 `sources.local.json` 加入以下连接并重启运行器。已配置下方发布排查台时，只需在原连接的 `write` 列表里加上 `add_issue_comment`。[GitHub 令牌设置](https://github.com/settings/personal-access-tokens)
+
+```json
+{
+  "github": {
+    "url": "https://api.githubcopilot.com/mcp/",
+    "headers": {
+      "Authorization": "Bearer ${GITHUB_MCP_TOKEN}",
+      "X-MCP-Toolsets": "issues"
+    },
+    "write": ["issue_write", "add_issue_comment"]
+  }
+}
+```
+
+将下面请求中的 `YOUR-OWNER/YOUR-REPO` 换成测试仓库。
+
+> 用 MCP2bench 的 `list_source_tools` 确认来源 `github` 可用 `issue_write` 和 `add_issue_comment` 写入，用 `issue_read` 读取。取 `get_workbench_design` 的 `callExample`，把每项调用的 owner 和 repo 都改成 `YOUR-OWNER/YOUR-REPO`。预览并保存空白表单，给我地址。由我在网页提交。
+
+填写标题、正文和可选的评论。可以在本地预览、编辑或清空草稿。点击「核对并创建」，确认创建内容。填写了评论时，页面会从创建回执或其中的链接取得新 Issue 编号，请你单独确认评论。提交后原页会从 GitHub 读回标题、正文和评论数。点击「新建另一条」或重开原地址，就能从空白表单开始。
+
+取消会保留草稿。评论被拒时可修改内容，点击「核对评论」只重试这一步。没收到写入回执或取不到编号时，先到 GitHub 核对，再决定是否重试。核对方法见[验收](#验收)。
 
 ## 搭建 GitHub 发布排查台
 
 创建有源仓库 Actions 读权限和目标仓库 Issues 写权限的 GitHub 令牌，将其放入启动运行器的环境变量 `GITHUB_MCP_TOKEN`。[GitHub 令牌设置](https://github.com/settings/personal-access-tokens)
 
-在 `sources.local.json` 中加入下面的连接，然后重启运行器。保留配置里的环境变量引用。通过 `write` 列表允许已保存工作台上的动作调用 `issue_write`。
+在 `sources.local.json` 中加入下面的连接，然后重启运行器。保留配置里的环境变量引用。通过 `write` 列表允许已保存工作台上的动作调用 `issue_write`。已配置上方表单时，将原连接的 `X-MCP-Toolsets` 改为 `actions,issues`，保留原来的 `write` 列表。
 
 ```json
 {
@@ -230,13 +259,13 @@ copilot --experimental --add-github-mcp-tool=list_issues \
 
 ## 使用已保存的工作台
 
-让 Agent 用 `open_workbench` 打开已保存的工作台。GitHub 示例的工作台 ID 是 `release-triage`。在宿主内置浏览器或本地浏览器中打开返回的链接。收藏页面加载后地址栏里的地址。这个地址和 `list_workbenches` 返回的链接都不绑定对话。
+让 Agent 用 `open_workbench` 打开已保存的工作台。发布排查台的 ID 是 `release-triage`。在宿主内置浏览器或本地浏览器中打开返回的链接。收藏页面加载后地址栏里的地址。这个地址和 `list_workbenches` 返回的链接都不绑定对话。
 
 当 Codex 提供对话编号时，`save_workbench` 和 `open_workbench` 还会返回临时协作链接 `collaborationUrl`。通过它打开网页，即可向本次对话提问。链接有效期为 8 小时，运行器重启后立即失效。筛选不会改变收件方。要换对话或更新链接，请在目标对话里让 Codex 重新打开工作台。
 
 当表格和自定义视图在同一页时，从任意一处选择记录，两处都会同步更新。筛掉已选记录后，两处都会清空选择。
 
-以 GitHub 示例为例，按仓库或分支筛选后，选择一条失败构建并点击「创建排查单」。打开 GitHub 结果链接，核对 Issue 正文里的构建链接。如果结果不确定，先到 GitHub 核对再重试。
+在发布排查台按仓库或分支筛选后，选择一条失败构建并点击「创建排查单」。打开 GitHub 结果链接，核对 Issue 正文里的构建链接。如果结果不确定，先到 GitHub 核对再重试。
 
 用相同的数据目录、连接配置和端口重启运行器。原地址仍能打开已保存的工作台，并从数据源读取当前数据。
 
@@ -261,10 +290,16 @@ copilot --experimental --add-github-mcp-tool=list_issues \
 
 ## 验收
 
-`npm test` 使用本地模拟的外部 MCP 和 jsdom，从公开的 MCP 和网页入口验证预览、保存、筛选、按需读取、失败重试、双向选择、复制摘录和问题、动作参数校验及重启后重开。测试用临时程序记录 Codex 命令参数。核对实际收件时，用两条 Codex 对话分别打开同一张工作台，等本轮回复结束，再从两个网页发送不同的问题，到各自的原对话核对消息和回复。
+`npm test` 使用本地模拟的外部 MCP 和 jsdom，从公开的 MCP 和网页入口验证预览、保存、筛选、按需读取、失败重试、双向选择、复制摘录和问题、动作参数校验及重启后重开。调用测试在本机模拟逐次确认、取消、评论被拒、回执丢失和回读失败，不写入 GitHub。测试用临时程序记录 Codex 命令参数。核对实际收件时，用两条 Codex 对话分别打开同一张工作台，等本轮回复结束，再从两个网页发送不同的问题，到各自的原对话核对消息和回复。
 
 在 Cursor 本地工作区让 Agent 先搭表格，再用 `get_workbench_design` 添加自定义视图。打开独立网页，分别从表格和自定义视图选择记录，筛掉所选记录后检查两处是否都取消选择。省略表格后再验一次。对带文本的操作，先取消并确认没有写入，再对已授权的测试记录确认一次，到来源核对内容和次数。
 
 用 `node --test test/openai-docs.live.js` 联网验证公开 OpenAI 文档 MCP 的固定表格和交互查询。网页使用 jsdom，剪贴板由测试模拟。桌面验收时，在 Cursor 本地工作区让 Agent 搭建交互示例，从独立网页用鼠标选择原文并复制问题，粘贴到接入同一运行器的对话。请 Agent 用 `read_workbench_selection` 读回，与预览逐项核对原文、来源和搜索词，再从原地址重新搜索。[完整验收步骤](docs/openai-docs-workbench.md)
 
-GitHub 写回使用已授权的测试仓库，并在 GitHub 核对生成的 Issue。重启后从原地址换一条构建再次核对写回。
+真实写回时，在 Cursor 本地工作区让 Agent 用已授权的私有测试仓库搭建 [GitHub 表单](#从空白表单创建-github-issue-并追加评论)。
+
+1. 打开独立网页，填写唯一标题、正文和评论，第一次核对时取消。确认草稿仍在，GitHub 中没有这条 Issue。
+2. 再次核对仓库和创建参数，确认一次。下一次核对时，检查目标仓库一致，数字参数 `issue_number` 与新 Issue 链接里的编号一致，再确认一次评论。
+3. 对照工作台和 GitHub，确认只有一条匹配的 Issue，且该 Issue 下只有一条匹配的评论。逐字核对标题、正文和评论。也可用相同编号调用 `issue_read`，将 `method` 分别设为 `get` 和 `get_comments`。重开工作台原地址，确认数量不变。
+
+验收发布排查台时，在 GitHub 核对生成的 Issue。重启后从原地址换一条构建再次核对写回。
