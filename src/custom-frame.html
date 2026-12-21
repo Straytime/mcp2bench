@@ -7,8 +7,9 @@
 </head>
 <body>
 <script>
-window.addEventListener('message', event => {
-  if (event.source !== parent) return;
+window.addEventListener('message', function initialize(event) {
+  if (event.source !== parent || !event.ports.length || !event.data?.custom) return;
+  window.removeEventListener('message', initialize);
   const [port] = event.ports;
   const { custom, css } = event.data;
   const report = message => port.postMessage({ type: 'error', message: String(message) });
@@ -33,12 +34,16 @@ window.addEventListener('message', event => {
       if (state) listener(state);
       return () => listeners.delete(listener);
     },
+  };
+  if (custom.type === 'custom') {
+    window.setupComponent(port);
+  } else Object.assign(window.bench, {
     quote(text, context) { port.postMessage({ type: 'quote', text, context }); },
     select(key) { port.postMessage({ type: 'select', key }); },
     requestAction(id, inputs = {}) { port.postMessage({ type: 'action', id, inputs }); },
     read(id, inputs = {}) { return request({ type: 'read', id, inputs }); },
     call(id, inputs = {}, { raw } = {}) { return request({ type: 'call', id, inputs, raw }); },
-  };
+  });
   port.onmessage = event => {
     state = event.data;
     for (const listener of listeners) listener(state);
@@ -50,7 +55,7 @@ window.addEventListener('message', event => {
   const script = document.createElement('script');
   script.textContent = custom.js;
   document.body.append(script);
-}, { once: true });
+});
 </script>
 </body>
 </html>

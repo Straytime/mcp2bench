@@ -92,11 +92,17 @@ const columns = z.array(field.extend({
   type: z.enum(['text', 'link']).optional().describe('Text by default; link renders a web address.'),
 })).min(1);
 const component = z.strictObject({ label: label.optional() });
+const customView = z.strictObject({
+  html: z.string().min(1),
+  css: z.string().optional(),
+  js: z.string().min(1),
+});
 const collection = component.extend({
   from: identifier.optional(), path: pointer.optional(), onSelect: identifier.optional(),
 });
 const quote = z.strictObject({ title: reference.optional(), url: reference.optional(), query: reference.optional() });
 const preset = z.discriminatedUnion('type', [
+  customView.extend({ type: z.literal('custom'), label: label.optional() }),
   component.extend({ type: z.enum(['row', 'stack', 'grid', 'form']), get children() { return z.array(preset).min(1); } }),
   component.extend({ type: z.literal('split'), get children() { return z.array(preset).length(2); } }),
   component.extend({
@@ -134,11 +140,7 @@ export const workbenchSchema = z.strictObject({
   reads: z.array(readSchema).min(1).optional()
     .describe('Named read-only calls for the custom view. Can be used without query, queries or rowKey.'),
   rowKey: pointer.optional().describe('Path to a stable string or number that is unique across all records.'),
-  custom: z.strictObject({
-    html: z.string().min(1),
-    css: z.string().optional(),
-    js: z.string().min(1),
-  }).optional().describe('Isolated browser view. See get_workbench_design for the API and styles. Requires rowKey with query or queries.'),
+  custom: customView.optional().describe('Isolated browser view. See get_workbench_design for the API and styles. Requires rowKey with query or queries.'),
   preset: preset.optional().describe('Compose built-in components for query records and shared selection.'),
   columns: columns.optional().describe('Built-in table, optionally alongside custom. For a preset table use fields instead.'),
   filters: z.array(z.strictObject({
@@ -262,7 +264,7 @@ async function validateCustom({ html, css, js }) {
   }
 }
 
-function* components(component) {
+export function* components(component) {
   yield component;
   for (const child of component.children ?? []) yield* components(child);
   for (const tab of component.tabs ?? []) yield* components(tab.content);
@@ -340,6 +342,11 @@ function validatePreset({ preset, calls = [], query, queries }, rows) {
 
 export async function previewWorkbench(workbench, sources) {
   if (workbench.custom) await validateCustom(workbench.custom);
+  if (workbench.preset) {
+    for (const part of components(workbench.preset)) {
+      if (part.type === 'custom') await validateCustom(part);
+    }
+  }
   for (const binding of [...(workbench.reads ?? []), ...(workbench.calls ?? [])]) {
     const validateArgs = await sources.previewArgsValidator(binding.access ?? 'read', binding);
     const validation = validateArgs(binding.args ?? {});

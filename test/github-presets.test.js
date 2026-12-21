@@ -25,6 +25,7 @@ async function github(t, preset, {
   const repo = { owner: z.string(), repo: z.string() };
   const issue = { ...repo, issue_number: z.number().int() };
   let comments = 0;
+  let savedBody;
   const url = await startSource(t, (mcp, dropReply) => {
     mcp.registerTool('actions_list', {
       annotations: { readOnlyHint: true },
@@ -35,7 +36,8 @@ async function github(t, preset, {
     }, () => reply({ workflow_runs: [build(1, 'main'), build(2, 'main', 'success'), build(3, 'feature')] }));
     mcp.registerTool('issue_write', {
       inputSchema: { ...repo, method: z.literal('create'), title: z.string(), body: z.string() },
-    }, () => {
+    }, args => {
+      savedBody = args.body;
       if (lost === 'create') dropReply();
       return reply(receipt);
     });
@@ -57,7 +59,7 @@ async function github(t, preset, {
         rejectRead = false;
         return { isError: true, content: [{ type: 'text', text: '无读取权限' }] };
       }
-      return reply({ number: 42, title: '远端标题', body, comments, html_url: issueUrl });
+      return reply({ number: 42, title: '远端标题', body: savedBody, comments, html_url: issueUrl });
     });
   }, {
     rejectCall(message) {
@@ -134,6 +136,26 @@ test('create reviews the exact draft, retains a cancelled draft and links the re
 
 const addComment = '核对并添加评论';
 const read = '读取 Issue 详情';
+
+test('Markdown preview formats edits locally and submits only the reviewed source, which can be read back', async t => {
+  const { field, fill, requests, find, button, review } = await github(t, 'markdownPreset');
+  const preview = find('iframe').contentDocument;
+  fill('title', title);
+  fill('body', '## 草稿');
+  await t.waitFor(() => assert.equal(preview.querySelector('h2').textContent, '草稿'));
+  const source = '## 步骤\n\n- **打开** `首页`\n- <button>重试</button>\n';
+  fill('body', source);
+  await t.waitFor(() => assert.equal(preview.querySelector('li strong').textContent, '打开'));
+  assert.equal(preview.querySelector('code').textContent, '首页');
+  assert.equal(preview.querySelector('button'), null);
+  assert.equal(field('body').value, source);
+  assert.deepEqual(requests, []);
+  assert.ok(review(create).includes(JSON.stringify(source)));
+  await t.waitFor(() => assert.equal(find('a').href, issueUrl));
+  assert.deepEqual(requests, [{ name: 'issue_write', arguments: { ...target, title, body: source, method: 'create' } }]);
+  button(read).click();
+  await t.waitFor(() => assert.ok(find('dl').textContent.includes(source)));
+});
 
 test('comment and read are independent actions, retrying either keeps the completed steps', async t => {
   const { field, fill, requests, button, review, find } = await github(t, 'issuePreset', { rejectComment: true, rejectRead: true });

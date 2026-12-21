@@ -1,4 +1,5 @@
 import { invokeCall } from './invoke-call.js';
+import { mountCustomView } from './custom-view.js';
 import '@ui-sdk/web/tabs';
 import { readPointer, webUrl } from './records.js';
 
@@ -272,7 +273,15 @@ export function mountPreset(container, data, { onSelect, replaceRows, confirmCal
       return section;
     }
     if (label) section.append(element('h2', label));
-    if (children) {
+    if (type === 'custom') {
+      const view = mountCustomView(section, component, { componentScript: data.componentScript });
+      updates.push((rows, selected) => view.update(rows, selected?.key ?? null, {
+        inputs: Object.fromEntries(Array.from(inputs, ([id, get]) => [id, get()])),
+        results: Object.fromEntries(Array.from(results, ([id, { error, ...result }]) => [
+          id, { ...result, error: error && { message: error.message, code: error.code, result: error.result } },
+        ])),
+      }));
+    } else if (children) {
       const layout = element(type === 'form' ? 'fieldset' : 'div');
       if (type === 'form' && label) layout.setAttribute('aria-label', label);
       layout.className = 'bench-' + type;

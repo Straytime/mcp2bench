@@ -1,4 +1,4 @@
-import { readPointer, webUrl } from './workbenches.js';
+import { components, readPointer, webUrl } from './workbenches.js';
 import { browserScript } from './browser.js';
 import { css } from './design.js';
 import { canAllowRead, canAllowWrite, canEditEndpoint, sourceConnectionPath } from './source-connections.js';
@@ -16,7 +16,7 @@ export function homePage(workbenches) {
   return page('MCP2bench', body);
 }
 
-let standalone;
+let standalone, componentScript;
 
 export async function workbenchPage({ id, title, query, queries, rowKey, columns = [], rows, calls, actions: allActions = [], filters = [], custom, preset }, searchParams, codexTarget) {
   const interactive = custom || preset;
@@ -50,6 +50,9 @@ export async function workbenchPage({ id, title, query, queries, rowKey, columns
       ...(interactive && { record, filterValues: filters.map(({ path }) => readPointer(record, path)) }),
     })),
   };
+  if (preset && [...components(preset)].some(part => part.type === 'custom')) {
+    data.componentScript = await (componentScript ??= browserScript('./component-frame.js'));
+  }
   const error = interactive ? '<p id="action-error" role="alert" hidden></p>' : '';
   const views = interactive ? `
     ${preset ? '<div id="preset"></div>' : `<div class="views">${table}<section id="custom"></section></div>`}

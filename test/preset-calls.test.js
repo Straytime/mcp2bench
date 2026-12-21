@@ -133,6 +133,33 @@ async function searchDocs(t, client, searchPreset, first = '.bench-list button')
   return find;
 }
 
+test('a custom summary follows preset inputs, submitted values, results and read errors', async t => {
+  const { client, requests, fail, searchPreset } = await docs(t);
+  searchPreset.preset.children.push({
+    type: 'custom', html: '<output></output>',
+    js: `bench.subscribe(({ inputs, results }) => {
+      const detail = results.detail;
+      document.querySelector('output').textContent = [
+        inputs.query, results.search?.inputs.query, results.search?.value?.hits.length,
+        detail?.error?.message ?? detail?.value,
+      ].join(' · ');
+    });`,
+  });
+  const find = await searchDocs(t, client, searchPreset);
+  const summary = () => find('iframe').contentDocument.querySelector('output').textContent;
+  const input = find('input');
+  input.value = 'HTTP';
+  input.dispatchEvent(new input.ownerDocument.defaultView.Event('input'));
+  await t.waitFor(() => assert.match(summary(), /HTTP · MCP · 2/));
+  assert.equal(requests.length, 1);
+  fail.add('detail');
+  const first = find('.bench-list button');
+  first.click();
+  await t.waitFor(() => assert.match(summary(), /暂不可用/));
+  first.click();
+  await t.waitFor(() => assert.match(summary(), /Use <HTTP> to connect/));
+});
+
 test('users can clear the selected chapter without repeating a search or losing results', async t => {
   const { client, requests, searchPreset } = await docs(t);
   const find = await searchDocs(t, client, searchPreset);
