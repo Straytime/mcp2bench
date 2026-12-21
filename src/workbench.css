@@ -38,7 +38,7 @@ button.primary:hover:enabled { filter: brightness(.9); }
 
 #preset { padding: clamp(.875rem, 2vw, 1.5rem); border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
 #preset [data-component] { min-width: 0; overflow-wrap: anywhere; }
-.bench-stack, .bench-grid, .bench-split { display: grid; gap: calc(2 * var(--space)); grid-template-columns: minmax(0, 1fr); }
+.bench-stack, .bench-grid, .bench-split, .bench-form { display: grid; gap: calc(2 * var(--space)); grid-template-columns: minmax(0, 1fr); }
 .bench-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space); }
 .bench-grid { grid-template-columns: repeat(auto-fit, minmax(min(15rem, 100%), 1fr)); }
 @media (min-width: 48rem) {
@@ -78,3 +78,14 @@ button.primary:hover:enabled { filter: brightness(.9); }
 [data-component=input] label, [data-component=select] label { display: grid; gap: var(--space); }
 .bench-row:has(label) { align-items: end; }
 .bench-list button { min-width: 0; overflow-wrap: anywhere; }
+
+.bench-form { border: 0; padding: 0; margin: 0; min-width: 0; }
+.bench-grid > [data-component=form] { padding: 1rem; background: var(--subtle); border-radius: var(--radius); align-self: start; }
+.bench-form label { font-size: .9rem; font-weight: 600; }
+.bench-form :is(input, textarea) { width: 100%; min-width: 0; font-size: 1rem; font-weight: 400; }
+.bench-form textarea { resize: vertical; }
+.bench-bound > h2 { font-size: .875rem; color: var(--muted); margin-bottom: .25rem; }
+[data-component=button] { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space); }
+[data-component=button] [role=status] a { font-weight: 600; }
+.bench-form :is(input, textarea):read-only { background: var(--subtle); color: var(--muted); }
+.bench-bound .bench-text:empty::before { content: '—'; color: var(--muted); }

@@ -42,10 +42,20 @@ const reference = z.union([
   z.strictObject({ input: identifier }),
   z.strictObject({ selected: pointer, fallback: scalar.optional() }),
   z.strictObject({ result: identifier, path: pointer }),
+  z.strictObject({ receipt: identifier }),
   z.strictObject({ submitted: identifier, name: z.string().min(1) }),
 ]);
 
+const label = z.string().trim().min(1);
+const receipt = z.strictObject({
+  paths: z.array(z.union([pointer, z.strictObject({ path: pointer, numberAfter: label })])).min(1),
+  as: z.literal('positiveInteger').optional(),
+  label, missing: label,
+  linkPrefix: z.string().refine(value => webUrl(value) !== null, 'Provide an HTTP(S) link prefix.').optional(),
+});
+
 const callSchema = readSchema.extend({
+  receipt: receipt.optional(),
   access: z.enum(['read', 'write']),
   raw: z.boolean().optional().describe('Expose full content blocks and structuredContent to preset components.'),
   inputArgs: z.union([z.array(z.string().min(1)).min(1), z.record(z.string().min(1), reference)]).optional()
@@ -77,7 +87,6 @@ function hasDuplicateIds(items = []) {
   return new Set(items.map(item => item.id)).size !== items.length;
 }
 
-const label = z.string().trim().min(1);
 const field = z.strictObject({ label, path: pointer });
 const columns = z.array(field.extend({
   type: z.enum(['text', 'link']).optional().describe('Text by default; link renders a web address.'),
@@ -88,24 +97,30 @@ const collection = component.extend({
 });
 const quote = z.strictObject({ title: reference.optional(), url: reference.optional(), query: reference.optional() });
 const preset = z.discriminatedUnion('type', [
-  component.extend({ type: z.enum(['row', 'stack', 'grid']), get children() { return z.array(preset).min(1); } }),
+  component.extend({ type: z.enum(['row', 'stack', 'grid', 'form']), get children() { return z.array(preset).min(1); } }),
   component.extend({ type: z.literal('split'), get children() { return z.array(preset).length(2); } }),
   component.extend({
     type: z.literal('tabs'),
     get tabs() { return z.array(z.strictObject({ label, content: preset })).min(1); },
   }),
   component.extend({ type: z.literal('search'), label, id: identifier, placeholder: z.string().optional(), call: identifier }),
-  component.extend({ type: z.literal('input'), label, id: identifier, placeholder: z.string().optional() }),
+  component.extend({
+    type: z.literal('input'), label, id: identifier, placeholder: z.string().optional(),
+    rows: z.number().int().positive().optional(), required: z.boolean().optional(),
+  }),
   component.extend({
     type: z.literal('select'), label, id: identifier,
     options: z.array(z.strictObject({ label, value: scalar })).min(1),
   }),
-  component.extend({ type: z.literal('button'), label, call: identifier }),
+  component.extend({ type: z.literal('button'), label, call: identifier, variant: z.literal('secondary').optional() }),
   collection.extend({ type: z.literal('list'), fields: z.array(field).min(1) }),
   collection.extend({ type: z.literal('table'), fields: columns }),
   component.extend({ type: z.literal('detail'), from: identifier.optional(), fields: columns }),
-  component.extend({ type: z.enum(['text', 'status']), from: identifier.optional(), path: pointer.optional(), value: z.string().optional(), quote: quote.optional() })
-    .refine(({ value, path }) => (value === undefined) !== (path === undefined), 'Provide either value or path.'),
+  component.extend({
+    type: z.enum(['text', 'status']), from: identifier.optional(), path: pointer.optional(),
+    value: z.string().optional(), bind: reference.optional(), quote: quote.optional(),
+  }).refine(({ value, path, bind }) => [value, path, bind].filter(x => x !== undefined).length === 1,
+    'Provide exactly one of value, path or bind.'),
 ]);
 
 export const workbenchSchema = z.strictObject({
@@ -157,6 +172,9 @@ export const workbenchSchema = z.strictObject({
     }
   }
   for (const call of calls ?? []) {
+    if (call.receipt && (!preset || call.access !== 'write')) {
+      context.addIssue({ code: 'custom', path: ['calls'], message: `Call "${call.id}" receipt requires a preset write.` });
+    }
     if (call.inputArgs && Array.isArray(call.inputArgs) === Boolean(preset)) {
       const expected = preset ? 'a map of preset bindings' : 'an array of argument names';
       context.addIssue({ code: 'custom', path: ['calls'], message: `Call "${call.id}" inputArgs must be ${expected}.` });
@@ -272,6 +290,7 @@ function validatePreset({ preset, calls = [], query, queries }, rows) {
       if (ref.input && !inputs.has(ref.input)) throw new Error(`Unknown preset input "${ref.input}".`);
       if (ref.selected !== undefined) checkField(label, ref.selected);
       if (ref.result) lookup(ref.result);
+      if (ref.receipt && !lookup(ref.receipt).receipt) throw new Error(`Call "${ref.receipt}" has no receipt binding.`);
       if (ref.submitted && !Object.hasOwn(lookup(ref.submitted).inputArgs ?? {}, ref.name)) {
         throw new Error(`Call "${ref.submitted}" has no input "${ref.name}".`);
       }
@@ -294,7 +313,10 @@ function validatePreset({ preset, calls = [], query, queries }, rows) {
     const read = part.type === 'search' ? part.call : part.onSelect;
     if (read && lookup(read).access !== 'read') throw new Error(`Call "${read}" must be a read. Use a button for writes.`);
     checkBindings(part.quote, label);
-    if (part.value !== undefined && (part.from || part.quote)) throw new Error('Use path instead of value with from or quote.');
+    if (part.bind) checkBindings([part.bind], label);
+    if ((part.bind || part.value !== undefined) && (part.from || part.quote)) {
+      throw new Error('Use path with from or quote.');
+    }
     if (part.from) {
       lookup(part.from);
       continue;

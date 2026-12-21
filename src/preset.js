@@ -24,6 +24,24 @@ function fieldValue(record, { path, type }) {
   return link;
 }
 
+function receiptKey(value, { paths, as }) {
+  for (const source of paths) {
+    let key;
+    if (typeof source === 'string') {
+      key = readPointer(value, source);
+    } else {
+      const url = webUrl(readPointer(value, source.path));
+      if (!url) continue;
+      const segments = new URL(url).pathname.split('/');
+      if (segments.at(-2) !== source.numberAfter || !/^\d+$/.test(segments.at(-1))) continue;
+      key = Number(segments.at(-1));
+    }
+    if (as === 'positiveInteger') {
+      if (Number.isSafeInteger(key) && key > 0) return key;
+    } else if (typeof key === 'number' || (typeof key === 'string' && key.trim())) return key;
+  }
+}
+
 function listItem({ key, record }, fields, onSelect) {
   const item = element('button');
   item.type = 'button';
@@ -92,6 +110,7 @@ export function mountPreset(container, data, { onSelect, replaceRows, confirmCal
   const { preset, calls = [] } = data;
   const updates = [];
   const inputs = new Map();
+  const required = new Set();
   const results = new Map();
   let rows, selected, collection;
 
@@ -101,6 +120,7 @@ export function mountPreset(container, data, { onSelect, replaceRows, confirmCal
 
   function resolve(ref) {
     if (ref.input) return inputs.get(ref.input)();
+    if (ref.receipt) return results.get(ref.receipt)?.receipt;
     if (ref.result) return readPointer(results.get(ref.result)?.value, ref.path);
     if (ref.submitted) return results.get(ref.submitted)?.inputs[ref.name];
     const value = readPointer(selected?.record, ref.selected);
@@ -109,6 +129,11 @@ export function mountPreset(container, data, { onSelect, replaceRows, confirmCal
 
   function bindings(refs) {
     return Object.fromEntries(Object.entries(refs).map(([name, ref]) => [name, resolve(ref)]));
+  }
+
+  function locked(id) {
+    const state = results.get(id);
+    return state && (state.pending || 'receipt' in state || state.error?.code === 'no-reply');
   }
 
   async function run(id) {
@@ -124,6 +149,10 @@ export function mountPreset(container, data, { onSelect, replaceRows, confirmCal
       request.value = await invokeCall({ id, inputs: request.inputs, raw: call.raw }, confirmCall);
       if (results.get(id) !== request) return;
       request.pending = false;
+      if (call.receipt) {
+        request.receipt = receiptKey(request.value, call.receipt);
+        if (request.receipt === undefined) throw new Error(call.receipt.missing);
+      }
       if (listing) {
         const records = readPointer(request.value, collection.path ?? '');
         if (!Array.isArray(records)) throw new Error('未在返回内容中找到记录列表。');
@@ -137,6 +166,7 @@ export function mountPreset(container, data, { onSelect, replaceRows, confirmCal
   }
 
   function feedback(section, id, pending) {
+    const { receipt } = calls.find(call => call.id === id);
     const message = element('div');
     section.append(message);
     updates.push(() => {
@@ -144,6 +174,16 @@ export function mountPreset(container, data, { onSelect, replaceRows, confirmCal
       const error = state?.error;
       message.setAttribute('role', error && error.code !== 'cancelled' ? 'alert' : 'status');
       message.textContent = state?.pending ? pending : error?.message ?? '';
+      if (error?.code === 'failed') message.prepend('调用失败 · ');
+      if (state?.receipt !== undefined) {
+        if (receipt.linkPrefix) {
+          const link = element('a', receipt.label + ' #' + state.receipt);
+          link.href = receipt.linkPrefix + encodeURIComponent(state.receipt);
+          link.target = '_blank';
+          link.rel = 'noreferrer';
+          message.append(link);
+        } else message.textContent = receipt.label;
+      }
       if (error?.reconnectUrl) {
         const link = element('a', '重新连接来源');
         link.href = error.reconnectUrl;
@@ -160,6 +200,7 @@ export function mountPreset(container, data, { onSelect, replaceRows, confirmCal
     if (type === 'search') {
       const input = element('input');
       input.type = 'search';
+      input.oninput = refresh;
       input.name = component.id;
       input.setAttribute('aria-label', label);
       input.placeholder = component.placeholder ?? '';
@@ -178,7 +219,11 @@ export function mountPreset(container, data, { onSelect, replaceRows, confirmCal
       return section;
     }
     if (type === 'input' || type === 'select') {
-      const control = element(type);
+      const control = element(component.rows ? 'textarea' : type);
+      if (component.rows) control.rows = component.rows;
+      control.required = Boolean(component.required);
+      if (control.required) required.add(component.id);
+      control.oninput = refresh;
       control.name = component.id;
       const caption = element('label', label);
       caption.append(control);
@@ -189,22 +234,31 @@ export function mountPreset(container, data, { onSelect, replaceRows, confirmCal
       } else {
         control.placeholder = component.placeholder ?? '';
         inputs.set(component.id, () => control.value);
+        const writes = calls.filter(call => call.receipt &&
+          Object.values(call.inputArgs ?? {}).some(ref => ref.input === component.id));
+        updates.push(() => { control.readOnly = writes.some(call => locked(call.id)); });
       }
       return section;
     }
     if (type === 'button') {
       const button = element('button', label);
       button.type = 'button';
-      button.className = 'primary';
+      button.className = component.variant ?? 'primary';
       button.onclick = () => run(component.call);
       section.append(button);
       feedback(section, component.call, '正在处理…');
-      updates.push(() => { button.disabled = Boolean(results.get(component.call)?.pending); });
+      const call = calls.find(call => call.id === component.call);
+      const args = Object.values(call.inputArgs ?? {});
+      updates.push(() => {
+        button.disabled = locked(call.id) || args.some(ref =>
+          required.has(ref.input) ? !resolve(ref).trim() : resolve(ref) === undefined);
+      });
       return section;
     }
     if (label) section.append(element('h2', label));
     if (children) {
-      const layout = element('div');
+      const layout = element(type === 'form' ? 'fieldset' : 'div');
+      if (type === 'form' && label) layout.setAttribute('aria-label', label);
       layout.className = 'bench-' + type;
       layout.append(...children.map(render));
       section.append(layout);
@@ -256,6 +310,10 @@ export function mountPreset(container, data, { onSelect, replaceRows, confirmCal
       text.className = 'bench-' + type;
       if (type === 'status') text.setAttribute('role', 'status');
       section.append(text);
+      if (component.bind) {
+        section.className = 'bench-bound';
+        updates.push(() => { text.textContent = display(resolve(component.bind)); });
+      }
       if (path !== undefined) updates.push((rows, selected) => {
         const record = from ? results.get(from)?.value : selected?.record;
         if (component.quote) section.quoteContext = bindings(component.quote);
