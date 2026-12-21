@@ -292,6 +292,8 @@ Pick again to replace the selection, use **Clear selection** to remove it or pre
 
 ## Verification
 
+[GitHub Actions](.github/workflows/ci.yml) runs `npm ci` and `npm test` on Ubuntu with Node.js 24 for pull requests and pushes to `main`. Run `npm test` locally for quick feedback. Run the live MCP and desktop checks below separately.
+
 `npm test` checks preview, saving, filtering, interactive reads, error recovery, shared selection, copying excerpts and questions, action validation and reopening after a restart. It uses local MCP sources and jsdom. The call tests simulate separate confirmations, cancellation, a rejected comment, a lost receipt and a failed read without writing to GitHub. A temporary test executable records Codex command arguments. To verify receipt, open the same workbench from two Codex conversations. After each turn ends, send different questions from the two browser pages and check each reply in the original conversation.
 
 In a local Cursor workspace, ask the Agent to build a table, then add a custom view using `get_workbench_design`. Open the standalone URL, select a row from each view and filter it out. Check that both selections clear. Repeat with a full custom view. For a text action, cancel first and verify no change. Confirm once on an authorized test record and check the exact text at the source.
