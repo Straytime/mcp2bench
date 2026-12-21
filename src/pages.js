@@ -72,6 +72,7 @@ export async function workbenchPage({ id, title, query, queries, rowKey, columns
         <span id="ask-status" role="status">${codexTarget ? '' : '未关联对话，复制后请粘贴。'}</span>
       </div>
       <div id="annotation-controls">
+        ${preset ? '<button type="button" id="annotate-quote">摘录选中文字</button>' : ''}
         <button type="button" id="annotate-element" aria-pressed="false">点选元素</button>
         <button type="button" id="annotate-region" aria-pressed="false">框选区域</button>
         <button type="button" id="cancel-annotation" hidden>退出标注</button>
@@ -258,8 +259,15 @@ function page(title, body, showHome = false) {
   .views .table-scroll { max-height: 65vh; }
   #custom iframe { display: block; width: 100%; height: 65vh; border: 0; }
   #custom [role=alert] { margin: 1rem; }
-  #preset .table-scroll { max-height: 52vh; }
+  #preset .table-scroll { max-height: 52vh; overflow-wrap: normal; }
   #preset tbody tr[data-key] { cursor: pointer; }
+  @media (width < 48rem) {
+    #preset .bench-split > :first-child :is(.bench-list, .table-scroll):has([aria-pressed=true], :checked) {
+      max-height: clamp(8rem, 18vh, 12rem);
+    }
+    .filters:has(+ #preset) label { display: flex; align-items: center; gap: .5rem; flex: 1 1 9rem; min-width: 0; }
+    .filters:has(+ #preset) select { flex: 1; min-width: 0; }
+  }
   .row-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
   #ask {
     position: sticky; bottom: var(--space); z-index: 1;
@@ -278,7 +286,7 @@ function page(title, body, showHome = false) {
   [data-annotation-mode=region] :is(a, input, select, button) { cursor: inherit; }
   :is([data-annotation-mode=element], [data-annotation-mode=region]) #custom iframe { pointer-events: none; }
   [data-annotation-mode=element] .row-picker { display: table-cell; }
-  [data-annotation-mode=element] :is([data-annotation-target], a, input, select, button) { cursor: crosshair; }
+  [data-annotation-mode=element] :is([data-annotation-target], [data-component], a, input, select, textarea, button) { cursor: crosshair; }
   [data-annotation-hover] { outline: 2px dashed var(--accent); outline-offset: -2px; }
   [data-annotation-selected] { outline: 2px solid var(--accent); outline-offset: -2px; background-color: var(--selected); }
   a:is([data-annotation-hover], [data-annotation-selected]) { outline-offset: 2px; }
