@@ -72,17 +72,17 @@ export async function createRunner({ dataDir = '.workbench', sourcesFile, env = 
         return;
       }
 
-      const post = pathname.match(/^\/workbenches\/([^/]+)\/(send|read)$/);
+      const post = pathname.match(/^\/workbenches\/([^/]+)\/(send|read|call)$/);
       if (request.method === 'POST' && (pathname === '/selections' || (post && identifier.safeParse(post[1]).success))) {
         if (origin !== 'http://' + host) {
           response.writeHead(403).end();
           return;
         }
         const body = JSON.parse(await text(request));
-        if (post?.[2] === 'read') {
+        if (post?.[2] === 'read' || post?.[2] === 'call') {
           try {
             const workbench = await store.get(post[1]);
-            const value = await runRead(workbench, body, sources);
+            const value = await runRead(workbench, post[2], body, sources);
             response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(value));
           } catch (error) {
             response.writeHead(502, { 'content-type': 'application/json' }).end(JSON.stringify({

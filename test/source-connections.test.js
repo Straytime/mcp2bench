@@ -253,21 +253,25 @@ test('a denied interactive read offers reconnection outside the custom view and 
   await connect(connectionUrl);
   const saved = await call(client, 'save_workbench', { workbench: {
     id: 'latest', title: 'Latest build', reads: [{ id: 'latest', source, tool: 'latest_build' }],
+    calls: [{ id: 'current', access: 'read', source, tool: 'latest_build' }],
     custom: { html: '<p>Build</p>', js: 'void 0' },
   } });
   const { document, custom } = await openWorkbenchPage(t, saved.structuredContent.url);
   await t.waitFor(() => assert.ok(custom.defaultView.bench));
-  const read = () => custom.defaultView.bench.read('latest');
+  const { bench } = custom.defaultView;
   apiKey.value = 'rotated';
-  await assert.rejects(read(), error => {
-    assert.match(error.message, /Authorization rejected/);
-    assert.ok(!error.message.includes(connectionUrl));
-    return true;
-  });
+  for (const read of [() => bench.read('latest'), () => bench.call('current')]) {
+    await assert.rejects(read(), error => {
+      assert.match(error.message, /Authorization rejected/);
+      assert.ok(!error.message.includes(connectionUrl));
+      return true;
+    });
+  }
   const link = document.querySelector('#custom a');
   assert.equal(link?.href, connectionUrl);
   await connect(link.href);
-  assert.equal(await read(), 'release');
+  assert.equal(await bench.call('current'), 'release');
+  assert.equal(await bench.read('latest'), 'release');
   assert.equal(document.querySelector('#custom a'), null);
 });
 

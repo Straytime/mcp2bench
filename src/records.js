@@ -12,11 +12,11 @@ export function visibleRows(rows, filters) {
   return rows.filter(row => filters.every(({ value }, index) => !value || row.filterValues[index] === value));
 }
 
-export function validateInputs({ inputArgs }, inputs) {
-  if (Object.prototype.toString.call(inputs) !== '[object Object]') throw new Error('请提供文本参数。');
+export function validateInputs({ inputArgs, access }, inputs) {
+  if (Object.prototype.toString.call(inputs) !== '[object Object]') throw new Error('请提供参数对象。');
   for (const [name, value] of Object.entries(inputs)) {
     if (!inputArgs?.includes(name)) throw new Error(`未声明输入参数 "${name}"。`);
-    if (typeof value !== 'string') throw new Error(`参数 "${name}" 必须是文本。`);
+    if (!access && typeof value !== 'string') throw new Error(`参数 "${name}" 必须是文本。`);
   }
 }
 

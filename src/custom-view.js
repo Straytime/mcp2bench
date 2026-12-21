@@ -23,13 +23,13 @@ export function mountCustomView(container, custom, { onSelect, onAction, onQuote
       onSelect(data.key);
     }
     if (data.type === 'action') onAction(data.id, data.inputs);
-    if (data.type === 'read') {
+    if (data.type === 'read' || data.type === 'call') {
       const [reply] = ports;
       reconnect.remove();
       try {
-        const response = await fetch(location.pathname + '/read', {
+        const response = await fetch(location.pathname + '/' + data.type, {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ id: data.id, inputs: data.inputs }),
+          body: JSON.stringify({ id: data.id, inputs: data.inputs, raw: data.raw }),
         });
         const result = await response.json();
         if (!response.ok) {

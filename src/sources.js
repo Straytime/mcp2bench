@@ -284,30 +284,33 @@ export async function createSources(sourcesFile, env, dataDir, connectionUrl, cu
       }));
       return [...configured, ...await Promise.all((await connections.list()).map(describeConnection))];
     },
-    async read({ source, tool, args = {} }, inputs) {
+    async read({ source, tool, args = {} }, inputs, raw) {
       return withTool({ source, tool }, 'read', async (callTool, { inputSchema }) => {
         if (inputs !== undefined) {
           args = { ...args, ...inputs };
           const validation = argsValidator(inputSchema)(args);
           if (!validation.valid) throw new Error(`Invalid read arguments. ${validation.errorMessage}`);
         }
-        return unwrap(await callTool({ name: tool, arguments: args })) ?? null;
+        return unwrap(await callTool({ name: tool, arguments: args }), raw) ?? null;
       });
     },
     previewArgsValidator(access, binding) {
       return withTool(binding, access, (_, { inputSchema }) => {
-        const label = access === 'read' ? `Read "${binding.id}"` : `Action "${binding.label}"`;
+        const label = binding.access ? `Call "${binding.id}"`
+          : access === 'read' ? `Read "${binding.id}"` : `Action "${binding.label}"`;
         const { args = {}, rowArgs = {}, inputArgs = [] } = binding;
-        const bound = new Set(Object.keys(args));
-        for (const [field, names] of [['rowArgs', Object.keys(rowArgs)], ['inputArgs', inputArgs]]) {
+        const bound = new Set();
+        const fields = { args: Object.keys(args), rowArgs: Object.keys(rowArgs), inputArgs };
+        for (const [field, names] of Object.entries(fields)) {
           for (const name of names) {
             if (bound.has(name)) throw new Error(`${label} ${field}: "${name}" is already bound.`);
+            if (binding.access && !inputSchema.additionalProperties && !Object.hasOwn(inputSchema.properties ?? {}, name)) {
+              throw new Error(`${label} ${field}: unknown argument "${name}" for "${binding.tool}".`);
+            }
+            if (!binding.access && field === 'inputArgs' && !acceptsText(inputSchema.properties?.[name])) {
+              throw new Error(`${label} inputArgs: "${name}" must name a text argument of "${binding.tool}".`);
+            }
             bound.add(name);
-          }
-        }
-        for (const name of inputArgs) {
-          if (!acceptsText(inputSchema.properties?.[name])) {
-            throw new Error(`${label} inputArgs: "${name}" must name a text argument of "${binding.tool}".`);
           }
         }
         const missing = inputSchema.required?.find(name => !bound.has(name));
@@ -375,13 +378,20 @@ async function discover(client) {
   return tools;
 }
 
-function unwrap(result) {
-  const text = result.content.filter(item => item.type === 'text').map(item => item.text).join('\n');
+function withoutMetadata({ _meta, ...block }) {
+  if (block.type === 'resource') block.resource = withoutMetadata(block.resource);
+  return block;
+}
+
+function unwrap(result, raw = false) {
+  const texts = result.content.filter(item => item.type === 'text').map(item => item.text);
+  const text = texts.join('\n');
   if (result.isError) throw new Error(text || 'The tool reported an error.');
+  if (raw) return { content: result.content.map(withoutMetadata), structuredContent: result.structuredContent };
   if (result.structuredContent !== undefined) return result.structuredContent;
   try {
     return JSON.parse(text);
   } catch {
-    return text || undefined;
+    return texts.length ? text : undefined;
   }
 }
