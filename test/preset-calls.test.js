@@ -356,3 +356,49 @@ test('Docs excerpts and pointed text retain the submitted query after editing an
     workbench: searchPreset.id, type: 'quote', text: '<HTTP>', title: 'MCP', url: chapter.url, query: 'MCP',
   });
 });
+
+test('custom selection loads the same chapter and clears it when a filter hides the record', async t => {
+  const { client, searchPreset, requests } = await docs(t);
+  searchPreset.preset.children.push({
+    type: 'custom', html: '<button>第一章</button><button>第二章</button>',
+    js: `bench.subscribe(({ baseRows }) => {
+      if (!baseRows.length) return;
+      document.querySelector('button').onclick = () => bench.select(baseRows[0].key);
+      document.querySelector('button + button').onclick = () => bench.filter([baseRows[1].key]);
+    });`,
+  });
+  const find = await searchDocs(t, client, searchPreset);
+  const [first, second] = find('iframe').contentDocument.querySelectorAll('button');
+  first.click();
+  await t.waitFor(() => assert.equal(find('.bench-text').textContent, 'Use <HTTP> to connect.'));
+  assert.match(find('.bench-list [aria-pressed=true]').textContent, /Transport/);
+  second.click();
+  await t.waitFor(() => assert.equal(find('.bench-text').textContent, ''));
+  assert.match(find('.bench-list button:only-child').textContent, /Structured/);
+  assert.equal(requests.length, 2);
+});
+
+test('a custom button updates text and typed options, then runs a declared call bound to those inputs', async t => {
+  const { client, requests } = await store(t);
+  const draft = structuredClone(lookup);
+  draft.preset.children[2] = {
+    type: 'custom', html: '<button>查二号仓</button><output></output>',
+    js: `document.querySelector('button').onclick = () => {
+      bench.setInput('item', '螺丝');
+      bench.setInput('location', 2);
+      bench.call('stock');
+    };
+    bench.subscribe(({ results }) => {
+      document.querySelector('output').textContent = results.stock?.inputs.item ?? '';
+    });`,
+  };
+  const find = await save(t, client, draft);
+  const frame = find('iframe').contentDocument;
+  await t.waitFor(() => assert.ok(frame.querySelector('button')));
+  frame.querySelector('button').click();
+  await t.waitFor(() => assert.equal(find('.bench-text').textContent, '23'));
+  assert.equal(find('input').value, '螺丝');
+  assert.equal(find('select').selectedIndex, 1);
+  assert.equal(frame.querySelector('output').textContent, '螺丝');
+  assert.deepEqual(requests, [{ item: '螺丝', location: 2 }]);
+});

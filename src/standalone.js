@@ -17,11 +17,11 @@ function mountViews(data, onQuote) {
   const error = document.querySelector('#action-error');
   const form = dialog.querySelector('form');
   const view = data.preset
-    ? mountPreset(document.querySelector('#preset'), data, { onSelect: select, replaceRows, confirmCall })
+    ? mountPreset(document.querySelector('#preset'), data, { onSelect: select, onFilter: filterKeys, replaceRows, confirmCall })
     : mountCustomView(document.querySelector('#custom'), custom, {
         onSelect: select, onAction: requestAction, onQuote, confirmCall,
       });
-  let visible;
+  let visible, baseRows, keys;
   let selectedKey = null;
   let pending;
 
@@ -105,17 +105,25 @@ function mountViews(data, onQuote) {
     for (const { key, radio } of visible) {
       if (radio) radio.checked = key === selectedKey;
     }
-    view.update(visible, selectedKey);
+    view.update(visible, selectedKey, data.preset && { baseRows, filterKeys: keys });
   }
 
-  function replaceRows(next) {
-    visible = next;
-    selectedKey = null;
+  function filterKeys(next) {
+    keys = next;
+    const keep = keys && new Set(keys);
+    visible = keep ? baseRows.filter(row => keep.has(row.key)) : baseRows;
     updateSelection();
   }
 
+  function replaceRows(next) {
+    baseRows = next;
+    selectedKey = null;
+    filterKeys(null);
+  }
+
   function filterRows() {
-    visible = visibleRows(rows, filters);
+    visible = baseRows = visibleRows(rows, filters);
+    keys = null;
     if (body) {
       body.replaceChildren(...visible.map(row => row.line));
       if (!visible.length) {

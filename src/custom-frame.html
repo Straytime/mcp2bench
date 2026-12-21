@@ -29,6 +29,7 @@ window.addEventListener('message', function initialize(event) {
     });
   }
   window.bench = {
+    select(key) { port.postMessage({ type: 'select', key }); },
     subscribe(listener) {
       listeners.add(listener);
       if (state) listener(state);
@@ -37,9 +38,13 @@ window.addEventListener('message', function initialize(event) {
   };
   if (custom.type === 'custom') {
     window.setupComponent(port);
+    Object.assign(window.bench, {
+      filter(keys) { port.postMessage({ type: 'filter', keys }); },
+      setInput(id, value) { port.postMessage({ type: 'input', id, value }); },
+      call(id) { port.postMessage({ type: 'run', id }); },
+    });
   } else Object.assign(window.bench, {
     quote(text, context) { port.postMessage({ type: 'quote', text, context }); },
-    select(key) { port.postMessage({ type: 'select', key }); },
     requestAction(id, inputs = {}) { port.postMessage({ type: 'action', id, inputs }); },
     read(id, inputs = {}) { return request({ type: 'read', id, inputs }); },
     call(id, inputs = {}, { raw } = {}) { return request({ type: 'call', id, inputs, raw }); },

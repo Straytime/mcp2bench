@@ -1,7 +1,9 @@
 import framePage from './custom-frame.html';
 import { invokeCall } from './invoke-call.js';
 
-export function mountCustomView(container, custom, { onSelect, onAction, onQuote, confirmCall, componentScript }) {
+export function mountCustomView(container, custom, {
+  onSelect, onFilter, onInput, onCall, onAction, onQuote, confirmCall, componentScript,
+}) {
   const component = custom.type === 'custom';
   const frame = document.createElement('iframe');
   frame.title = component ? custom.label ?? '自定义组件' : '自定义视图';
@@ -20,14 +22,17 @@ export function mountCustomView(container, custom, { onSelect, onAction, onQuote
       error.textContent = frame.title + '出错。' + data.message;
       error.hidden = false;
     }
-    if (component) {
-      if (data.type === 'height') frame.style.height = data.height + 'px';
-      return;
-    }
-    if (data.type === 'quote') onQuote(data.text, data.context);
     if (data.type === 'select' && (data.key === null || visible.some(row => row.key === data.key))) {
       onSelect(data.key);
     }
+    if (component) {
+      if (data.type === 'height') frame.style.height = data.height + 'px';
+      if (data.type === 'run') onCall(data.id);
+      if (data.type === 'input') onInput(data.id, data.value);
+      if (data.type === 'filter' && (data.keys === null || Array.isArray(data.keys))) onFilter(data.keys);
+      return;
+    }
+    if (data.type === 'quote') onQuote(data.text, data.context);
     if (data.type === 'action') onAction(data.id, data.inputs);
     if (data.type === 'read' || data.type === 'call') {
       const [reply] = ports;

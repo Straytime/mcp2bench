@@ -111,7 +111,7 @@ function recordsView(section, { type, fields }, onSelect, group) {
   };
 }
 
-export function mountPreset(container, data, { onSelect, replaceRows, confirmCall }) {
+export function mountPreset(container, data, { onSelect, onFilter, replaceRows, confirmCall }) {
   const { preset, calls = [] } = data;
   const callsById = new Map(calls.map(call => [call.id, call]));
   const selectionReads = new Set();
@@ -122,14 +122,34 @@ export function mountPreset(container, data, { onSelect, replaceRows, confirmCal
   const inputs = new Map();
   const required = new Set();
   const results = new Map();
-  let rows, selected, collection;
+  let rows, selected, collection, filters;
 
   function refresh() {
     for (const update of updates) update(rows, selected);
   }
 
+  function inputValue({ control, options }) {
+    if (options) return options[control.selectedIndex].value;
+    return control.type === 'search' ? control.value.trim() : control.value;
+  }
+
+  function setInput(id, value) {
+    const input = inputs.get(id);
+    if (!input || input.control.readOnly) return;
+    const { control, options } = input;
+    if (options) {
+      const index = options.findIndex(option => option.value === value);
+      if (index < 0) return;
+      control.selectedIndex = index;
+    } else {
+      if (typeof value !== 'string') return;
+      control.value = value;
+    }
+    refresh();
+  }
+
   function resolve(ref) {
-    if (ref.input) return inputs.get(ref.input)();
+    if (ref.input) return inputValue(inputs.get(ref.input));
     if (ref.receipt) return results.get(ref.receipt)?.receipt;
     if (ref.result) return readPointer(results.get(ref.result)?.value, ref.path);
     if (ref.submitted) return results.get(ref.submitted)?.inputs[ref.name];
@@ -153,8 +173,14 @@ export function mountPreset(container, data, { onSelect, replaceRows, confirmCal
     return state && (state.pending || 'receipt' in state || state.error?.code === 'no-reply');
   }
 
+  function blocked(call) {
+    return locked(call.id) || Object.values(call.inputArgs ?? {}).some(ref =>
+      required.has(ref.input) && !resolve(ref).trim());
+  }
+
   async function run(id) {
     const call = callsById.get(id);
+    if (!call || blocked(call)) return;
     const request = { inputs: bindings(call.inputArgs ?? {}), pending: true };
     results.set(id, request);
     const listing = collection?.from === id;
@@ -210,6 +236,11 @@ export function mountPreset(container, data, { onSelect, replaceRows, confirmCal
     });
   }
 
+  function select(key) {
+    onSelect(key);
+    if (key !== null && collection?.onSelect) run(collection.onSelect);
+  }
+
   function render(component) {
     const { type, label, children, fields, path, value, from } = component;
     const section = element('section');
@@ -221,7 +252,8 @@ export function mountPreset(container, data, { onSelect, replaceRows, confirmCal
       input.name = component.id;
       input.setAttribute('aria-label', label);
       input.placeholder = component.placeholder ?? '';
-      inputs.set(component.id, () => input.value.trim());
+      inputs.set(component.id, { control: input });
+      required.add(component.id);
       const button = element('button', label);
       button.className = 'primary';
       button.type = 'button';
@@ -245,12 +277,11 @@ export function mountPreset(container, data, { onSelect, replaceRows, confirmCal
       const caption = element('label', label);
       caption.append(control);
       section.append(caption);
+      inputs.set(component.id, { control, options: component.options });
       if (type === 'select') {
         for (const option of component.options) control.append(element('option', option.label));
-        inputs.set(component.id, () => component.options[control.selectedIndex].value);
       } else {
         control.placeholder = component.placeholder ?? '';
-        inputs.set(component.id, () => control.value);
         const writes = calls.filter(call => call.receipt &&
           Object.values(call.inputArgs ?? {}).some(ref => ref.input === component.id));
         updates.push(() => { control.readOnly = writes.some(call => locked(call.id)); });
@@ -267,16 +298,19 @@ export function mountPreset(container, data, { onSelect, replaceRows, confirmCal
       const call = callsById.get(component.call);
       const args = Object.values(call.inputArgs ?? {});
       updates.push(() => {
-        button.disabled = locked(call.id) || args.some(ref =>
-          required.has(ref.input) ? !resolve(ref).trim() : resolve(ref) === undefined);
+        button.disabled = blocked(call) || args.some(ref => resolve(ref) === undefined);
       });
       return section;
     }
     if (label) section.append(element('h2', label));
     if (type === 'custom') {
-      const view = mountCustomView(section, component, { componentScript: data.componentScript });
+      const view = mountCustomView(section, component, {
+        componentScript: data.componentScript, onSelect: select, onFilter, onInput: setInput, onCall: run,
+      });
       updates.push((rows, selected) => view.update(rows, selected?.key ?? null, {
-        inputs: Object.fromEntries(Array.from(inputs, ([id, get]) => [id, get()])),
+        filterKeys: filters.filterKeys,
+        baseRows: filters.baseRows.map(({ key, record }) => ({ key, record })),
+        inputs: Object.fromEntries(Array.from(inputs, ([id, input]) => [id, inputValue(input)])),
         results: Object.fromEntries(Array.from(results, ([id, { error, ...result }]) => [
           id, { ...result, error: error && { message: error.message, code: error.code, result: error.result } },
         ])),
@@ -307,10 +341,6 @@ export function mountPreset(container, data, { onSelect, replaceRows, confirmCal
     } else if (type === 'list' || type === 'table') {
       collection = component;
       if (component.onSelect) selectionReads.add(component.onSelect);
-      const select = key => {
-        onSelect(key);
-        if (component.onSelect) run(component.onSelect);
-      };
       const showRows = recordsView(section, component, select, 'record-' + updates.length);
       updates.push((rows, selected) => showRows(rows, selected, !from || results.get(from)?.value !== undefined));
       if (component.onSelect) feedback(section, component.onSelect, '正在读取…');
@@ -355,7 +385,8 @@ export function mountPreset(container, data, { onSelect, replaceRows, confirmCal
 
   container.append(render(preset));
   return {
-    update(visible, selectedKey) {
+    update(visible, selectedKey, scope) {
+      filters = scope;
       if (selected?.key !== selectedKey) {
         for (const id of selectionReads) results.delete(id);
       }

@@ -241,3 +241,16 @@ test('a host can discover the preset guide and request one ready-to-use definiti
     assert.ok(result.structuredContent[section].preset);
   }
 });
+
+test('a custom picker can supply the current query record to a preset detail', async t => {
+  const { client } = await builds(t);
+  const picker = {
+    type: 'custom', html: '<button>发布分支</button>',
+    js: `document.querySelector('button').onclick = () => bench.select('43');`,
+  };
+  const preset = { type: 'row', children: [picker, { type: 'detail', fields }] };
+  const { document, custom } = await openWorkbenchPage(t, await save(client, preset));
+  await t.waitFor(() => assert.ok(custom.querySelector('button')));
+  custom.querySelector('button').click();
+  await t.waitFor(() => assert.match(document.querySelector('.bench-detail').textContent, /release.*失败/));
+});

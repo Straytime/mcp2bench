@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { callExample } from './call-example.js';
 import { buildPreset, issuePreset, markdownPreset } from './github-presets.js';
+import { trendPreset } from './trend-preset.js';
 import { searchPreset } from './search-preset.js';
 import { searchExample } from './search-example.js';
 
@@ -57,4 +58,4 @@ review.onclick = () => {
   },
 };
 
-export const guide = { searchPreset, buildPreset, issuePreset, markdownPreset, design, css, example, actionExample, searchExample, callExample };
+export const guide = { searchPreset, buildPreset, trendPreset, issuePreset, markdownPreset, design, css, example, actionExample, searchExample, callExample };

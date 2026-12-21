@@ -272,6 +272,7 @@ export function* components(component) {
 
 function validatePreset({ preset, calls = [], query, queries }, rows) {
   const parts = [...components(preset)];
+  const hasCustom = parts.some(part => part.type === 'custom');
   const lists = parts.filter(({ type }) => type === 'list' || type === 'table');
   const inputs = new Set();
   for (const { id } of parts) {
@@ -283,14 +284,16 @@ function validatePreset({ preset, calls = [], query, queries }, rows) {
   function lookup(id) {
     const call = calls.find(call => call.id === id);
     if (!call) throw new Error(`Unknown preset call "${id}".`);
-    if (!parts.some(part => part.call === id || part.onSelect === id)) {
-      throw new Error(`Call "${id}" needs a button, search or onSelect trigger.`);
+    if (!hasCustom && !parts.some(part => part.call === id || part.onSelect === id)) {
+      throw new Error(`Call "${id}" needs a button, search, onSelect or custom trigger.`);
     }
     return call;
   }
 
   function checkField(label, path, fallback) {
-    if (!lists.length) throw new Error(`Preset "${label}" needs a list or table to select a record.`);
+    if (!lists.length && !(hasCustom && (query || queries))) {
+      throw new Error(`Preset "${label}" needs a list, table or custom query picker to select a record.`);
+    }
     if (fallback === undefined && rows.length && rows.every(row => readPointer(row.record, path) === undefined)) {
       throw new Error(`Preset "${label}" has no field at path "${path}".`);
     }

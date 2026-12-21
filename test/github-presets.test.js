@@ -19,7 +19,8 @@ function build(id, head_branch, conclusion = 'failure') {
 }
 
 async function github(t, preset, {
-  rejectComment = false, rejectRead = false, lost, layout, receipt = { id: '17590', url: issueUrl },
+  runs = [build(1, 'main'), build(2, 'main', 'success'), build(3, 'feature')],
+  rejectComment = false, rejectRead = false, lost, layout, component, receipt = { id: '17590', url: issueUrl },
 } = {}) {
   const requests = [];
   const repo = { owner: z.string(), repo: z.string() };
@@ -33,7 +34,7 @@ async function github(t, preset, {
         ...repo, method: z.literal('list_workflow_runs'), resource_id: z.string(),
         workflow_runs_filter: z.object({ status: z.literal('completed') }), perPage: z.number(),
       },
-    }, () => reply({ workflow_runs: [build(1, 'main'), build(2, 'main', 'success'), build(3, 'feature')] }));
+    }, () => reply({ workflow_runs: runs }));
     mcp.registerTool('issue_write', {
       inputSchema: { ...repo, method: z.literal('create'), title: z.string(), body: z.string() },
     }, args => {
@@ -70,6 +71,7 @@ async function github(t, preset, {
   const example = (await call(client, 'get_workbench_design')).structuredContent[preset];
   assert.ok(example, 'The guide should include ' + preset);
   if (layout) example.preset.type = layout;
+  if (component) example.preset = { type: 'stack', children: [example.preset, component] };
   const workbench = JSON.parse(JSON.stringify(example).replaceAll('YOUR-OWNER', target.owner).replaceAll('YOUR-REPO', target.repo));
   const preview = await call(client, 'preview_workbench_draft', { workbench });
   assert.equal(preview.isError, undefined, preview.content[0].text);
@@ -288,4 +290,122 @@ test('preview and save reject broken preview and receipt references before calli
     await assertInvalidWorkbench(client, workbench, problem);
   }
   assert.deepEqual(requests, []);
+});
+
+async function trend(t) {
+  const page = await github(t, 'trendPreset', { runs: [
+    { ...build(1, 'main'), created_at: '2026-05-04T22:30:00Z' },
+    { ...build(2, 'main', 'success'), created_at: '2026-05-05T00:00:00Z' },
+    { ...build(3, 'feature'), created_at: '2026-05-05T00:30:00+02:00' },
+    { ...build(4, 'main'), event: 'schedule', created_at: '2026-05-05T00:30:00Z' },
+  ] });
+  const chart = page.find('iframe').contentDocument;
+  const day = date => chart.querySelector('button[aria-label^="' + date + '"]');
+  await t.waitFor(() => assert.ok(day('2026-05-04')));
+  return { ...page, chart, day };
+}
+
+test('trend groups sampled failures by UTC date and follows branch and event locally', async t => {
+  const { document, requests, chart, day } = await trend(t);
+  const reads = requests.length;
+  assert.equal(chart.querySelectorAll('button[aria-pressed]').length, 7);
+  assert.match(chart.body.textContent, /查询样本/);
+  assert.match(chart.body.textContent, /UTC/);
+  assert.match(day('2026-05-04').ariaLabel, /2 次失败/);
+  assert.match(day('2026-05-05').ariaLabel, /1 次失败/);
+
+  function filter(name, value) {
+    const control = document.querySelector('.filters [name=' + name + ']');
+    control.value = value;
+    control.dispatchEvent(new document.defaultView.Event('change'));
+  }
+  filter('branch', 'main');
+  await t.waitFor(() => assert.match(day('2026-05-04').ariaLabel, /1 次失败/));
+  filter('event', 'schedule');
+  await t.waitFor(() => assert.match(day('2026-05-04').ariaLabel, /0 次失败/));
+  assert.match(day('2026-05-05').ariaLabel, /1 次失败/);
+  assert.equal(requests.length, reads);
+});
+
+test('switching days clears hidden selections and keeps the other dates available without refetching', async t => {
+  const { day, find, requests, button, review, chart } = await trend(t);
+  const reads = requests.length;
+  const list = find('.bench-list');
+  list.querySelector('button').click();
+  await t.waitFor(() => assert.equal(day('2026-05-04').getAttribute('aria-current'), 'date'));
+  day('2026-05-04').click();
+  await t.waitFor(() => assert.equal(list.children.length, 2));
+  assert.equal(day('2026-05-04').getAttribute('aria-pressed'), 'true');
+  assert.match(find('dl').textContent, /构建 1/);
+  assert.equal(button(create).disabled, false);
+  day('2026-05-05').click();
+  await t.waitFor(() => assert.equal(list.children.length, 1));
+  assert.equal(find('dl').textContent, '');
+  assert.equal(button(create).disabled, true);
+  assert.equal(day('2026-05-04').hasAttribute('aria-current'), false);
+  list.querySelector('button').click();
+  assert.match(find('dl').textContent, /构建 4/);
+  assert.match(review(create, false), /actions\/runs\/4/);
+  await t.waitFor(() => assert.match(find('[data-component=button]').textContent, /已取消/));
+  chart.querySelector('button[aria-label="清除日期筛选"]').click();
+  await t.waitFor(() => assert.equal(list.children.length, 3));
+  day('2026-05-05').click();
+  await t.waitFor(() => assert.equal(list.children.length, 1));
+  day('2026-05-05').click();
+  await t.waitFor(() => assert.equal(list.children.length, 3));
+  assert.equal(requests.length, reads);
+  review(create);
+  await t.waitFor(() => assert.equal(find('[data-component=button] a').href, issueUrl));
+  button(read).click();
+  await t.waitFor(() => assert.match(find('[data-component=detail]:last-child').textContent, /actions\/runs\/4/));
+});
+
+const controls = {
+  type: 'custom',
+  html: '<button>提交</button><button>读取</button><output></output>',
+  js: `document.querySelector('button').onclick = () => {
+    bench.call('create', { title: '覆盖标题' });
+    bench.setInput('comment', '已操作');
+  };
+  document.querySelector('button + button').onclick = () => bench.call('issue');
+  bench.subscribe(({ results }) => {
+    const latest = results.issue ?? results.create;
+    document.querySelector('output').textContent = latest?.error?.message ?? latest?.receipt ?? '';
+  });`,
+};
+
+test('component writes require a valid draft and a fresh confirmation after cancellation, then share one receipt', async t => {
+  const { document, find, requests, field, fill, button } = await github(t, 'issuePreset', {
+    component: controls, rejectRead: true,
+  });
+  const frame = find('iframe').contentDocument;
+  await t.waitFor(() => assert.ok(frame.querySelector('button')));
+  const [submit, load] = frame.querySelectorAll('button');
+  const dialog = document.querySelector('dialog');
+  const output = frame.querySelector('output');
+  submit.click();
+  await t.waitFor(() => assert.equal(field('comment').value, '已操作'));
+  assert.equal(dialog.open, false);
+  fill('title', title);
+  submit.click();
+  await t.waitFor(() => assert.ok(dialog.open));
+  assert.ok(dialog.textContent.includes(title));
+  dialog.querySelector('[type=button]').click();
+  await t.waitFor(() => assert.match(output.textContent, /已取消/));
+  assert.deepEqual(requests, []);
+  submit.click();
+  await t.waitFor(() => assert.ok(dialog.open));
+  dialog.querySelector('[type=submit]').click();
+  await t.waitFor(() => assert.equal(output.textContent, '42'));
+  assert.ok(button(create).disabled);
+  fill('comment', '');
+  submit.click();
+  await t.waitFor(() => assert.equal(field('comment').value, '已操作'));
+  assert.equal(dialog.open, false);
+  assert.deepEqual(requests, [{ name: 'issue_write', arguments: { ...target, method: 'create', title, body: '' } }]);
+  load.click();
+  await t.waitFor(() => assert.match(output.textContent, /无读取权限/));
+  button(read).click();
+  await t.waitFor(() => assert.match(find('dl').textContent, /远端标题/));
+  assert.equal(requests.at(-1).arguments.issue_number, 42);
 });
