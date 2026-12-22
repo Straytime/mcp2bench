@@ -90,7 +90,9 @@ test('an API key survives restart and a saved action writes only after local per
   const rejected = await submit(keyForm, { type: 'api-key', header: apiKey.header, credential: 'rejected-key' });
   assert.equal(rejected.status, 502);
   const failure = await rejected.text();
-  assert.match(failure, /401/);
+  const feedback = new JSDOM(failure).window.document.querySelector('[role=alert]').textContent;
+  assert.match(feedback, /凭据.*HTTP 401.*检查.*重试/);
+  assert.doesNotMatch(feedback, /Authorization rejected|https?:\/\//);
   assert.doesNotMatch(failure, /rejected-key/);
   assert.match(failure, /name="credential"/);
   assert.equal((await call(first.client, 'request_source_connection', { source })).structuredContent.status, 'connection_required');
@@ -136,6 +138,8 @@ test('an API key survives restart and a saved action writes only after local per
   assert.equal((await call(first.client, 'request_source_connection', { source })).structuredContent.source, source);
   const failedReplacement = await submit(keyForm, { type: 'api-key', header: apiKey.header, credential: 'wrong-replacement' });
   assert.equal(failedReplacement.status, 502);
+  const replacementPage = new JSDOM(await failedReplacement.text()).window.document;
+  assert.match(replacementPage.querySelector('[role=alert]').textContent, /HTTP 401.*未更改原连接/);
   assert.equal((await call(first.client, 'request_source_connection', { source })).structuredContent.status, 'ready');
   const port = first.server.address().port;
   await first.client.close();
@@ -155,6 +159,27 @@ test('an API key survives restart and a saved action writes only after local per
   assert.equal(result.status, 200);
   assert.match(await result.text(), /Build reviewed/);
   assert.deepEqual(writes, [{ id: 42 }]);
+});
+
+test('a denied source explains recovery on its connection page and keeps the reconnect URL for the agent', async t => {
+  let denied = false;
+  const url = await startSource(t, mcp => {
+    mcp.registerTool('list_builds', { annotations: { readOnlyHint: true } }, () => ({ content: [] }));
+  }, { rejectCall: () => denied ? 403 : undefined });
+  const { client } = await startRunner(t);
+  const { source, connectionUrl } = (await call(client, 'request_source_connection', { url })).structuredContent;
+  const form = (await openPage(connectionUrl)).querySelector('form:has([name=credential])');
+  assert.equal((await submit(form, { type: 'bearer', credential: 'fixture-token' })).status, 200);
+  denied = true;
+
+  const page = await openPage(connectionUrl);
+  const feedback = page.querySelector('[role=alert]').textContent;
+  assert.match(feedback, /拒绝访问.*HTTP 403.*权限.*重试/);
+  assert.doesNotMatch(feedback, /Authorization rejected|https?:\/\//);
+  const current = (await call(client, 'request_source_connection', { source })).structuredContent;
+  assert.equal(current.status, 'connection_required');
+  assert.match(current.error, /Authorization rejected \(HTTP 403\)/);
+  assert.ok(current.error.includes(connectionUrl));
 });
 
 test('the connection page can grant read access to a verified tool without an annotation', async t => {

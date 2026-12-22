@@ -234,8 +234,10 @@ async function handleSourceConnection(request, response, sources, reference, sea
     const tools = await sources.completeConnection(source, credential);
     sendPage(response, 200, sourceConnectionPage({ ...source, credential }, { tools }));
   } catch (error) {
-    const retry = source.credential ? '此次尝试未更改原连接。' : '请检查凭据或 MCP 地址后重试。';
-    sendPage(response, 502, sourceConnectionPage(source, { error: `${error.message} ${retry}` }));
+    let message = error.connectionHint ?? error.message;
+    if (source.credential) message += ' 此次尝试未更改原连接。';
+    else if (!error.connectionHint) message += ' 请检查凭据或 MCP 地址后重试。';
+    sendPage(response, 502, sourceConnectionPage(source, { error: message }));
   }
 }
 
