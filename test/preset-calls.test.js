@@ -363,7 +363,7 @@ test('Docs excerpts and pointed text retain the submitted query after editing an
   find('.bench-list button').click();
   await t.waitFor(() => assert.equal(find('.bench-text').textContent, 'Use <HTTP> to connect.'));
   input.value = 'structured';
-  document.querySelector('#annotate-element').click();
+  document.querySelector('#annotate').click();
   input.dispatchEvent(new document.defaultView.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
   find('.bench-list button:last-child').click();
   assert.match(document.querySelector('#selection').value, /Structured Outputs/);

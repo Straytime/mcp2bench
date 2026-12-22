@@ -281,6 +281,7 @@ test('a standalone form submits only reviewed arguments and uses the receipt wit
   assert.equal(preview.isError, undefined, preview.content[0].text);
   const { document, custom } = await openPage(t, client, booking);
   const dialog = document.querySelector('dialog');
+  document.querySelector('#ask-agent').click();
   document.querySelector('#question').value = '补货时间？';
   custom.querySelector('textarea').value = '明天取';
   custom.querySelector('button').click();

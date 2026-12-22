@@ -31,13 +31,49 @@ async function openBuilds(t) {
   return { document, find, share, builds, tabs };
 }
 
-test('pointing at a preset row keeps the selected build and shares the pointed record through MCP', async t => {
-  const { find, share, builds } = await openBuilds(t);
+test('the title bar opens a focused draft on demand and retains it while the user checks another build', async t => {
+  const { document, find, builds } = await openBuilds(t);
+  assert.equal(find('header a').getAttribute('href'), '/');
+  assert.equal(find('header h1').textContent, '发布排查');
+  const buttons = [...document.querySelectorAll('header button')];
+  assert.deepEqual(buttons.map(button => button.textContent), ['标注', '问 Agent']);
+  const ask = buttons[1];
+  const question = find('#question');
+  assert.equal(question.form.hidden, true);
   builds[0].click();
-  find('#annotate-element').click();
+  assert.equal(question.form.hidden, true);
+  ask.click();
+  assert.equal(question.form.hidden, false);
+  assert.equal(document.activeElement, question);
+  question.value = '两次构建有哪些区别？';
+  question.dispatchEvent(new document.defaultView.Event('input'));
+  ask.click();
+  assert.equal(question.form.hidden, true);
+  assert.equal(document.activeElement, ask);
+  builds[1].click();
+  assert.equal(question.form.hidden, true);
+  ask.click();
+  assert.equal(document.activeElement, question);
+  assert.equal(question.value, '两次构建有哪些区别？');
+  assert.equal(find('#ask [type=submit]').disabled, false);
+});
+
+test('pointing at a preset row keeps the selected build and shares the pointed record through MCP', async t => {
+  const { document, find, share, builds } = await openBuilds(t);
+  builds[0].click();
+  find('#annotate').click();
+  assert.equal(find('#ask').hidden, true);
+  assert.equal(find('#annotation-hint').closest('[hidden]'), null);
   builds[1].querySelector('strong').click();
   assert.equal(find('dd').textContent, 'main');
   assert.match(find('#selection').value, /最近构建.*release/s);
+  assert.equal(find('#ask').hidden, false);
+  assert.equal(document.activeElement, find('#question'));
+  find('#ask-agent').click();
+  builds[1].click();
+  assert.equal(find('dd').textContent, 'release');
+  assert.equal(find('#ask').hidden, true);
+  find('#ask-agent').click();
   const { read } = await share();
   const { structuredContent } = await read();
   assert.deepEqual(structuredContent, {
@@ -50,7 +86,7 @@ test('a freshly rendered detail keeps its visible fields and record when the use
   const { find, share, builds } = await openBuilds(t);
   builds[0].click();
   builds[1].click();
-  find('#annotate-element').click();
+  find('#annotate').click();
   find('dd').click();
   find('#cancel-annotation').click();
   builds[0].click();
@@ -67,7 +103,7 @@ test('annotation stops keyboard tab changes, excludes hidden panels and restores
   const press = key => summary.dispatchEvent(new document.defaultView.KeyboardEvent('keydown', {
     key, bubbles: true, cancelable: true,
   }));
-  find('#annotate-element').click();
+  find('#annotate').click();
   summary.focus();
   press('ArrowRight');
   press('Enter');
@@ -88,7 +124,11 @@ test('a preset excerpt can be copied without a note and retains the original tex
   tabs[1].click();
   const node = find('.bench-text').firstChild;
   document.getSelection().setBaseAndExtent(node, 2, node, node.length - 2);
+  assert.equal(find('#ask').hidden, true);
+  assert.equal(find('#annotate-quote').closest('[hidden]'), null);
   find('#annotate-quote').click();
+  assert.equal(find('#ask').hidden, false);
+  assert.equal(document.activeElement, find('#question'));
   const text = '  缺少 <文件>\n请重试  ';
   assert.ok(find('#selection').value.includes(text));
   builds[0].click();

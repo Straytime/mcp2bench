@@ -45,7 +45,8 @@ export async function workbenchPage({ id, title, query, queries, rowKey, columns
         return `<tr>${radio}${data}${actions.length ? actionCell(id, key, actions, custom) : ''}</tr>`;
       }).join('')
     : `<tr><td colspan="${columnCount}">暂无记录</td></tr>`;
-  const form = controls.length || preset || (custom && (query || queries)) ? filterForm(controls, interactive, codexTarget && searchParams.get('_codex')) : '';
+  const form = controls.length || preset || (custom && (query || queries))
+    ? filterForm(controls, { custom, preset, handoff: codexTarget && searchParams.get('_codex') }) : '';
   const table = columns.length ? `<div class="table-scroll"><table><thead><tr>${selectionHeading}${headings}${actionHeading}</tr></thead><tbody>${body}</tbody></table></div>` : '';
   const data = {
     id, columns, filters, custom, preset, calls: preset ? calls : undefined, actions: custom ? allActions : undefined,
@@ -71,21 +72,26 @@ export async function workbenchPage({ id, title, query, queries, rowKey, columns
       </form>
     </dialog>` : table;
   const script = await (standalone ??= browserScript('./standalone.js'));
-  return page(title, `<nav><a href="/">MCP2bench</a></nav><h1>${escapeHtml(title)}</h1>
+  return page(title, `
+    <div class="workbench-bar">
+      <header class="workbench-title">
+        <a href="/" aria-label="返回工作台首页">${brandMark}<span>MCP2bench</span></a>
+        <h1>${escapeHtml(title)}</h1>
+        <button type="button" id="annotate" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3H3v4m8-4h2m4 0h4v4M3 11v2m0 4v4h4m5-9 9 3-4 2-2 4z"/></svg>标注</button>
+        <button type="button" id="ask-agent" aria-expanded="false" aria-controls="ask"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4h12a3 3 0 0 1 3 3v8a3 3 0 0 1-3 3H9l-6 4V7a3 3 0 0 1 3-3ZM8 10h8m-8 4h5"/></svg>问 Agent</button>
+      </header>
+      <div id="annotation-controls">
+        <span id="annotation-hint" hidden></span>
+        <button type="button" id="cancel-annotation" hidden>退出标注</button>
+      </div>
+    </div>
     ${error}<div id="workbench-content">${form}${views}</div>
     <div id="drag-outline" hidden></div>
-    <form id="ask">
+    <form id="ask" hidden>
       <div class="ask-heading">
         <label for="question">向 Agent 提问</label>
         ${codexTarget ? `<span id="ask-target">Codex 对话 · …${codexTarget}</span>` : ''}
         <span id="ask-status" role="status">${codexTarget ? '' : '未关联对话，复制后请粘贴。'}</span>
-      </div>
-      <div id="annotation-controls">
-        ${preset ? '<button type="button" id="annotate-quote">摘录选中文字</button>' : ''}
-        <button type="button" id="annotate-element" aria-pressed="false">点选元素</button>
-        <button type="button" id="annotate-region" aria-pressed="false">框选区域</button>
-        <button type="button" id="cancel-annotation" hidden>退出标注</button>
-        <span id="annotation-hint" class="muted" hidden></span>
       </div>
       <div id="selection-preview">
         <img id="crop-preview" alt="裁剪预览" hidden>
@@ -105,7 +111,7 @@ export async function workbenchPage({ id, title, query, queries, rowKey, columns
     ${script}`, 'workbench');
 }
 
-function filterForm(controls, custom, handoff) {
+function filterForm(controls, { custom, preset, handoff }) {
   const fields = controls.map(({ id, label, selected, options }) => {
     const values = options.map(value => {
       const escaped = escapeHtml(value);
@@ -113,7 +119,10 @@ function filterForm(controls, custom, handoff) {
     }).join('');
     return `<label>${escapeHtml(label)} <select name="${escapeHtml(id)}"><option value="">全部</option>${values}</select></label>`;
   }).join('');
-  if (custom) return `<div class="filters">${fields}<output class="muted" id="count"></output><button id="clear" hidden>取消选择</button></div>`;
+  if (custom || preset) return `<div class="filters">
+    ${fields}<output class="muted" id="count"></output><button id="clear" hidden>取消选择</button>
+    ${preset ? '<button type="button" id="annotate-quote">摘录选中文字</button>' : ''}
+  </div>`;
   const hidden = handoff ? `<input type="hidden" name="_codex" value="${escapeHtml(handoff)}">` : '';
   return `<form method="get" class="filters">${fields}${hidden}<button type="submit">筛选</button></form>`;
 }
@@ -325,7 +334,8 @@ function page(title, body, showHome = false) {
   .connection-options button { justify-self: start; }
   .filters { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; margin-bottom: 1rem; }
   .filters label { max-width: 100%; }
-  .filters:not(:has(label)):has(#count:empty) { display: none; }
+  .filters:not(:has(label, #annotate-quote)):has(#count:empty) { display: none; }
+  #annotate-quote { border-color: transparent; text-decoration: underline; text-underline-offset: .22em; padding-inline: .25rem; }
   #count { margin-left: auto; }
   .views { display: grid; gap: 1rem; min-height: 20rem; }
   @media (min-width: 54rem) {
@@ -345,32 +355,62 @@ function page(title, body, showHome = false) {
     .filters:has(+ #preset) select { flex: 1; min-width: 0; }
   }
   .row-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
-  #ask {
+  .workbench { margin-top: 0; }
+  .workbench-bar {
+    position: sticky; top: 0; z-index: 2;
+    margin-bottom: 1.25rem; border-bottom: 1px solid var(--line); background: var(--surface);
+  }
+  .workbench-title { display: flex; gap: var(--space); align-items: center; padding-block: 1rem; }
+  .workbench-title a, .workbench-title button { display: inline-flex; align-items: center; gap: .4rem; flex: none; }
+  .workbench-title a { text-decoration: none; font: 600 1.125rem var(--font-title); letter-spacing: -.05em; color: inherit; }
+  .workbench-title a:hover { text-decoration: underline; }
+  .workbench-title h1 {
+    margin: 0 auto 0 .5rem; padding-left: 1rem; border-left: 1px solid var(--line);
+    font: 600 clamp(1.2rem, 2.5vw, 1.65rem)/1.3 var(--font-title);
+    overflow-wrap: anywhere; max-height: 3lh; overflow: auto;
+  }
+  .workbench-title button svg { width: 1.125rem; height: 1.125rem; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linejoin: round; stroke-linecap: round; }
+  #ask-agent[aria-expanded=true] { background: var(--selected); border-color: var(--accent); }
+  #ask:not([hidden]) {
     position: sticky; bottom: var(--space); z-index: 1;
     display: grid; gap: var(--space); margin-top: 1rem; padding: .875rem 1rem;
     background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius);
     box-shadow: 0 .25rem 1rem #1a2d2910;
   }
-  #annotation-controls, #selection-preview { display: flex; gap: var(--space); align-items: center; flex-wrap: wrap; }
+  #annotation-controls { display: flex; gap: var(--space); align-items: center; justify-content: end; }
+  #annotation-controls:has(button:not([hidden])) { padding-bottom: .75rem; }
+  #annotation-controls button { flex: none; }
+  #selection-preview { display: flex; gap: var(--space); align-items: center; flex-wrap: wrap; }
   #selection-preview:has(#clear-selection[hidden]) { display: none; }
   #selection { color: var(--accent); font-size: .9rem; overflow-wrap: anywhere; white-space: pre-wrap; max-height: min(8rem, 20vh); overflow: auto; }
   #annotation-controls button, #clear-selection { font-size: .875rem; padding: .25rem .6rem; }
   .row-picker { display: none; position: sticky; right: 0; background: var(--surface); white-space: nowrap; }
-  #drag-outline { position: fixed; z-index: 2; pointer-events: none; box-sizing: border-box; border: 2px solid var(--accent); background: #08634e18; }
+  #drag-outline { position: fixed; z-index: 2; pointer-events: none; box-sizing: border-box; border: 2px solid var(--accent); background: color-mix(in srgb, var(--accent) 10%, transparent); }
   #crop-preview { max-width: 100%; max-height: min(8rem, 20vh); border: 1px solid var(--line); border-radius: 4px; }
-  [data-annotation-mode=region] { touch-action: none; user-select: none; cursor: crosshair; }
-  [data-annotation-mode=region] :is(a, input, select, button) { cursor: inherit; }
-  :is([data-annotation-mode=element], [data-annotation-mode=region]) iframe { pointer-events: none; }
-  [data-annotation-mode=element] .row-picker { display: table-cell; }
-  [data-annotation-mode=element] :is([data-annotation-target], [data-component], a, input, select, textarea, button) { cursor: crosshair; }
-  [data-annotation-hover] { outline: 2px dashed var(--accent); outline-offset: -2px; }
-  [data-annotation-selected] { outline: 2px solid var(--accent); outline-offset: -2px; background-color: var(--selected); }
-  a:is([data-annotation-hover], [data-annotation-selected]) { outline-offset: 2px; }
+  [data-annotation-mode] { touch-action: none; user-select: none; cursor: crosshair; }
+  [data-annotation-mode] :is(a, input, select, button, textarea) { cursor: inherit; }
+  [data-annotation-mode] :is(.table-scroll, .bench-list, #custom) { touch-action: none; }
+  [data-annotation-mode] iframe { pointer-events: none; }
+  [data-annotation-mode] #annotate-quote { visibility: hidden; }
+  [data-annotation-mode] .row-picker { display: table-cell; }
+  [data-cropping] { cursor: progress; }
+  [data-annotation-mode]:not([data-cropping]) [data-annotation-hover] { outline: 2px dashed var(--accent); outline-offset: -2px; }
+  [data-annotation-mode]:not([data-cropping]) [data-annotation-selected] { outline: 2px solid var(--accent); outline-offset: -2px; background-color: var(--selected); }
+  [data-annotation-mode]:not([data-cropping]) a:is([data-annotation-hover], [data-annotation-selected]) { outline-offset: 2px; }
   .ask-heading { display: flex; align-items: baseline; flex-wrap: wrap; gap: .25rem .75rem; }
   .ask-heading label { font-weight: 600; }
   .ask-input { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: var(--space); }
   .ask-actions { display: flex; justify-content: end; gap: var(--space); }
+  @media (max-width: 42rem) {
+    .workbench-title a span { display: none; }
+    .workbench-title a { font-size: 1.4rem; padding-block: .4rem; }
+    .workbench-title h1 { border: 0; padding: 0; margin-left: 0; }
+  }
   @media (max-width: 32rem) {
+    .workbench-title { padding-block: .75rem; }
+    .workbench-title button { padding-inline: .5rem; }
+    .workbench-title button svg { display: none; }
+    #ask:not([hidden]) { padding: .75rem; }
     .ask-input { grid-template-columns: minmax(0, 1fr); }
   }
   #ask textarea { width: 100%; resize: vertical; field-sizing: content; max-height: 8rem; }

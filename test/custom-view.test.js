@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { openWorkbenchPage } from './workbench-page.js';
 import { z } from 'zod';
-import { call, startRunner, startSource, stop } from './helpers.js';
+import { call, copySelection, startRunner, startSource, stop } from './helpers.js';
 
 test('a host can discover the design guide, actual shared styles and a mixed workbench example', async t => {
   const { client } = await startRunner(t);
@@ -153,6 +153,11 @@ test('a question can be copied verbatim from a table without a row key, a mixed 
     navigator.clipboard = { async writeText(text) { clipboard = text; } };
     const question = document.querySelector('textarea');
     assert.ok(question?.labels.length, 'a labelled question field');
+    assert.equal(question.form.hidden, true);
+    assert.equal(document.querySelector('header h1').textContent, workbench.title);
+    document.querySelector('#ask-agent').click();
+    assert.equal(question.form.hidden, false);
+    assert.equal(document.activeElement, question);
     const copy = question.form.querySelector('[type=submit]');
     assert.match(copy.textContent, /复制问题/);
     assert.equal(copy.disabled, true);
@@ -174,6 +179,7 @@ test('a blocked clipboard leaves a selectable message and an editable question',
   const { document } = await openPage(t, client, example);
   const { navigator, Event, DOMException } = document.defaultView;
   navigator.clipboard = { async writeText() { throw new DOMException('Denied', 'NotAllowedError'); } };
+  document.querySelector('#ask-agent').click();
   const question = document.querySelector('textarea');
   question.value = '为什么变慢了？';
   question.dispatchEvent(new Event('input'));
@@ -261,13 +267,16 @@ test('a mixed table button reviews its own row and fixed arguments before writin
   const { document } = await openPage(t, client, actionExample);
   document.querySelector('[aria-label="选择 42"]').click();
   const actionButton = document.querySelector('tbody tr:nth-child(2) button');
-  for (const mode of ['#annotate-element', '#annotate-region']) {
-    document.querySelector(mode).click();
-    actionButton.click();
-    assert.equal(document.querySelector('dialog').open, false);
-    assert.equal(document.querySelector('tbody input:checked').value, '42');
-    assert.deepEqual(writes, []);
-  }
+  document.querySelector('header [aria-pressed]').click();
+  actionButton.click();
+  assert.equal(document.querySelector('dialog').open, false);
+  assert.equal(document.querySelector('tbody input:checked').value, '42');
+  assert.deepEqual(writes, []);
+  assert.match(document.querySelector('#selection').value, /添加备注.*43/);
+  const { read } = await copySelection(t, document, client);
+  const selection = (await read()).structuredContent;
+  assert.equal(selection.value, '添加备注');
+  assert.equal(selection.rowKey, '43');
   document.querySelector('#cancel-annotation').click();
   actionButton.click();
   const dialog = document.querySelector('dialog[open]');

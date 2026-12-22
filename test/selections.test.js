@@ -32,8 +32,10 @@ test('annotation replaces the preview without following links or opening control
   const { MouseEvent, KeyboardEvent, Event } = document.defaultView;
   const select = find('select');
   const link = find('tbody a');
-  const pick = find('#annotate-element');
+  const pick = find('#annotate');
   const action = (target, name) => target.dispatchEvent(new MouseEvent(name, { bubbles: true, cancelable: true }));
+  const content = find('#workbench-content');
+  content.setPointerCapture = () => {};
 
   pick.click();
   find('tbody button').click();
@@ -50,7 +52,8 @@ test('annotation replaces the preview without following links or opening control
   assert.match(find('#selection').value, /表头.*构建页/);
   assert.equal(find('tbody [data-annotation-selected]'), null);
   assert.equal(action(select, 'pointerdown'), false);
-  select.click();
+  action(content, 'pointerup');
+  action(content, 'click');
   assert.match(find('#selection').value, /筛选.*分支.*release/);
   find('#clear-selection').click();
   assert.equal(copy.disabled, true);
@@ -82,7 +85,7 @@ test('an unsubmitted filter changes the visible control but not the filters appl
   const filter = find('select');
   filter.value = 'release';
   filter.dispatchEvent(new document.defaultView.Event('change'));
-  find('#annotate-element').click();
+  find('#annotate').click();
   find('tbody td').click();
   const cell = await (await copySelection()).read();
   assert.equal(cell.structuredContent.value, 'main');
@@ -99,7 +102,7 @@ test('arrow keys annotate other rows in a mixed table without changing its selec
   const { document, find, copySelection } = await openBuilds(t, { custom });
   const [first, second] = document.querySelectorAll('tbody input');
   first.click();
-  find('#annotate-element').click();
+  find('#annotate').click();
   first.focus();
   const press = key => document.activeElement.dispatchEvent(
     new document.defaultView.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }),
@@ -124,7 +127,7 @@ test('custom views keep the annotated record and filters when the live selection
     await t.waitFor(() => assert.ok(chart.querySelector('button')));
     chart.querySelector('button').click();
     await t.waitFor(() => assert.equal(find('#clear').hidden, false));
-    find('#annotate-element').click();
+    find('#annotate').click();
     if (!full) {
       find('tbody input').click();
       assert.match(find('#selection').value, /整行.*42/);
@@ -190,6 +193,7 @@ test('empty selections leave the draft intact, and replacing or clearing an exce
   const preview = find('#selection');
   quote(1);
   await t.waitFor(() => assert.match(find('#ask-status').textContent, /选中/));
+  assert.equal(find('#ask-status').closest('[hidden]'), null);
   assert.equal(preview.value, '');
   assert.equal(copy.disabled, true);
 
@@ -223,7 +227,7 @@ test('pointing at an isolated component captures the inner button and leaves it 
   const { DOMRect, MouseEvent } = document.defaultView;
   frame.getBoundingClientRect = () => new DOMRect(90, 30, 150, 100);
   custom.elementFromPoint = (x, y) => x === 12 && y === 5 ? custom.querySelector('span') : null;
-  find('#annotate-element').click();
+  find('#annotate').click();
   frame.parentElement.click();
   await t.waitFor(() => assert.equal(find('#annotation-hint').getAttribute('role'), 'alert'));
   frame.parentElement.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 102, clientY: 35 }));
@@ -240,12 +244,34 @@ test('pointing at an isolated component captures the inner button and leaves it 
   });
 });
 
+test('Esc cancels a component point before its reply and leaves the original draft ready to copy', async t => {
+  const { document, find, custom, copySelection } = await openBuilds(t, { columns: undefined, preset: components });
+  await t.waitFor(() => assert.ok(custom.querySelector('button')));
+  const inspected = Promise.withResolvers();
+  custom.elementFromPoint = () => {
+    inspected.resolve();
+    return custom.querySelector('button');
+  };
+  find('#annotate').click();
+  find('tbody tr').click();
+  find('#question').value = '保留原稿';
+  find('iframe').parentElement.click();
+  document.dispatchEvent(new document.defaultView.KeyboardEvent('keydown', { key: 'Escape' }));
+  assert.equal(document.activeElement, find('#annotate'));
+  await inspected.promise;
+  const { clipboard, read } = await copySelection();
+  assert.ok(clipboard.endsWith('保留原稿'));
+  assert.equal((await read()).structuredContent.component, 'table');
+  assert.match(find('#selection').value, /main/);
+  assert.doesNotMatch(find('#selection').value, /120 秒/);
+});
+
 test('pointing at a paragraph retains the text inside a labelled article', async t => {
   const preset = { type: 'custom', html: '<article aria-label="结果"><p>错误 #36</p></article>', js: 'void 0' };
   const { find, custom, copySelection } = await openBuilds(t, { columns: undefined, preset });
   await t.waitFor(() => assert.ok(custom.querySelector('p')));
   custom.elementFromPoint = () => custom.querySelector('p');
-  find('#annotate-element').click();
+  find('#annotate').click();
   find('iframe').parentElement.click();
   await t.waitFor(() => assert.ok(find('#selection').value));
   const { read } = await copySelection();
@@ -258,7 +284,7 @@ test('pointing at a checkbox shares its checked state', async t => {
   await t.waitFor(() => assert.ok(custom.querySelector('input')));
   const input = custom.querySelector('input');
   custom.elementFromPoint = () => input;
-  find('#annotate-element').click();
+  find('#annotate').click();
   for (const [checked, state] of [[false, '未选中'], [true, '已选中']]) {
     input.checked = checked;
     find('iframe').parentElement.click();
@@ -276,7 +302,7 @@ test('an isolated component field shares its current value at the moment it is p
   const input = custom.querySelector('input');
   input.value = '正在修复';
   custom.elementFromPoint = () => input;
-  find('#annotate-element').click();
+  find('#annotate').click();
   find('iframe').parentElement.click();
   await t.waitFor(() => assert.match(find('#selection').value, /构建说明.*正在修复/));
   find('#cancel-annotation').click();
@@ -291,7 +317,7 @@ test('points distinguish unnamed components and repeated labels by position', as
     columns: undefined, preset: { type: 'stack', children },
   });
   const frames = document.querySelectorAll('iframe');
-  find('#annotate-element').click();
+  find('#annotate').click();
   for (const [index, view] of customs.entries()) {
     await t.waitFor(() => assert.ok(view.querySelector('p')));
     view.elementFromPoint = () => view.querySelector('p');
@@ -330,6 +356,7 @@ function drag(document, start, end) {
   content.setPointerCapture = () => {};
   for (const [name, target, [clientX, clientY]] of [
     ['pointerdown', document.querySelector('tbody td'), start], ['pointermove', content, end], ['pointerup', content, end],
+    ['click', content, end], // Pointer capture retargets the click as well as pointerup.
   ]) {
     const event = new window.MouseEvent(name, { bubbles: true, cancelable: true, clientX, clientY });
     Object.defineProperty(event, 'pointerId', { value: 1 });
@@ -352,6 +379,7 @@ function simulateCanvas(window, host) {
   Object.defineProperty(window.HTMLIFrameElement.prototype, 'contentDocument', { get: () => null });
   window.HTMLImageElement.prototype.decode = async function () {
     const svg = decodeURIComponent(this.src.split(',')[1]);
+    host.render?.(svg);
     const [, width, height] = svg.match(/<svg[^>]*width="(\d+)"[^>]*height="(\d+)"/);
     Object.defineProperties(this, { naturalWidth: { value: Number(width) }, naturalHeight: { value: Number(height) } });
   };
@@ -367,16 +395,35 @@ function simulateCanvas(window, host) {
   };
 }
 
-test('a reverse drag clips to the workbench and shares the exact preview PNG through MCP', async t => {
+test('a tap and a drag use the same annotation mode even when the workbench captures the pointer', async t => {
+  const { document, find, copySelection } = await openBuilds(t);
+  let rendered;
+  const canvas = { render(text) { rendered = text; } };
+  simulateCanvas(document.defaultView, canvas);
+  find('header [aria-pressed]').click();
+  drag(document, [50, 40], [51, 41]);
+  assert.match(find('#selection').value, /单元格.*main/);
+  assert.equal((await (await copySelection()).read()).structuredContent.value, 'main');
+  drag(document, [50, 40], [90, 75]);
+  await t.waitFor(() => assert.equal(find('#crop-preview').hidden, false));
+  assert.equal(document.activeElement, find('#question'));
+  assert.deepEqual(canvas.cropSize, [40, 35]);
+  assert.match(rendered, /main/);
+  assert.doesNotMatch(rendered, /整行/);
+  assert.equal((await (await copySelection()).read()).content[0].type, 'image');
+});
+
+test('a reverse drag stops below the sticky annotation controls and shares the exact preview PNG through MCP', async t => {
   const { document, find, copySelection } = await openBuilds(t);
   const canvas = {};
   simulateCanvas(document.defaultView, canvas);
   const preview = find('#crop-preview');
-  find('#annotate-region').click();
+  find('#annotate').click();
+  find('#annotation-controls').getBoundingClientRect = () => new document.defaultView.DOMRect(0, 0, 250, 28);
   drag(document, [70, 64], [-5, 4]);
   await t.waitFor(() => assert.ok(preview.src, find('#annotation-hint').textContent));
   assert.equal(preview.hidden, false);
-  assert.deepEqual(canvas.cropSize, [60, 44]);
+  assert.deepEqual(canvas.cropSize, [60, 36]);
   const { clipboard, read } = await copySelection();
   assert.doesNotMatch(clipboard, /iVBOR|base64|image\/png/);
   assert.deepEqual((await read()).content, [{ type: 'image', mimeType: 'image/png', data: preview.src.split(',')[1] }]);
@@ -395,7 +442,7 @@ test('a crop spanning the table and an isolated component shares just the select
   // Node has no ImageBitmap. MessagePort is likewise transferable and closable.
   custom.defaultView.createImageBitmap = async () => new MessageChannel().port1;
   find('iframe').getBoundingClientRect = () => new window.DOMRect(90.125, 30.25 - window.scrollY, 150, 100);
-  find('#annotate-region').click();
+  find('#annotate').click();
   drag(document, [50, 35], [145, 80]);
   window.scrollY = 32; // Chrome can move the viewport as it renders the preview.
   const preview = find('#crop-preview');
@@ -412,10 +459,9 @@ test('a failed isolated component capture preserves the previous selection and n
   simulateCanvas(window, {});
   simulateCanvas(custom.defaultView, {});
   find('iframe').getBoundingClientRect = () => new window.DOMRect(90, 30, 150, 100);
-  find('#annotate-element').click();
+  find('#annotate').click();
   find('tbody tr').click();
   find('#question').value = '原问题';
-  find('#annotate-region').click();
   drag(document, [50, 35], [95, 80]);
   await t.waitFor(() => assert.equal(find('#annotation-hint').getAttribute('role'), 'alert'));
   assert.match(find('#annotation-hint').textContent, /保留/);
@@ -430,20 +476,18 @@ test('a crop touching an isolated view asks for point selection instead of shari
   const { document, find, copy, copySelection, custom: chart } = await openBuilds(t, { custom });
   await t.waitFor(() => assert.ok(chart.querySelector('p')));
   find('#custom').getBoundingClientRect = () => new document.defaultView.DOMRect(90, 30, 150, 100);
-  find('#annotate-region').click();
+  find('#annotate').click();
   drag(document, [50, 35], [95, 80]);
   assert.match(find('#annotation-hint').textContent, /自定义视图.*点选/);
   assert.equal(find('#annotation-hint').getAttribute('role'), 'alert');
   assert.equal(copy.disabled, true);
   assert.equal(find('#crop-preview').hidden, true);
-  find('#annotate-element').click();
-  assert.equal(find('#annotation-hint').getAttribute('role'), 'status');
   find('#custom').click();
+  assert.equal(find('#annotation-hint').getAttribute('role'), 'status');
   assert.equal(copy.disabled, false);
 
   find('#question').value = '图中哪条记录最慢？';
   find('#question').dispatchEvent(new document.defaultView.Event('input'));
-  find('#annotate-region').click();
   drag(document, [50, 35], [95, 80]);
   assert.match(find('#selection').value, /自定义视图/);
   assert.match(find('#annotation-hint').textContent, /保留/);
@@ -455,7 +499,7 @@ test('a crop touching an isolated view asks for point selection instead of shari
 test('selection references work for ten minutes on the original runner only', async t => {
   const { find, copy, document, client, dataDir } = await openBuilds(t);
   const fresh = await startRunner(t, { dataDir });
-  find('#annotate-element').click();
+  find('#annotate').click();
   find('tbody td').click();
   const { promise, resolve } = Promise.withResolvers();
   document.defaultView.navigator.clipboard = { async writeText(text) { resolve(text); } };
@@ -479,9 +523,10 @@ test('a stopped runner keeps the selection and note for retry without copying an
   const { server, client, dataDir, find, copy, document } = await openBuilds(t);
   const port = server.address().port;
   const question = find('#question');
+  find('#ask-agent').click();
   question.value = '为什么？';
   question.dispatchEvent(new document.defaultView.Event('input'));
-  find('#annotate-element').click();
+  find('#annotate').click();
   find('tbody td').click();
   const original = find('#selection').value;
   let clipboard;
@@ -504,7 +549,7 @@ test('a stopped runner keeps the selection and note for retry without copying an
 test('pointing at a filtered cell previews the value and shares its snapshot through the clipboard and read-only MCP', async t => {
   const { client, records, document, find, copySelection } = await openBuilds(t, {}, '?branch=release');
   const cell = find('tbody td:nth-child(2)');
-  find('#annotate-element').click();
+  find('#annotate').click();
   cell.dispatchEvent(new document.defaultView.MouseEvent('pointerover', { bubbles: true }));
   assert.equal(find('[data-annotation-hover]'), cell);
   cell.click();
