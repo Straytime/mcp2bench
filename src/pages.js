@@ -333,11 +333,15 @@ function page(title, body, showHome = false) {
   .connection-options p { margin: 0; }
   .connection-options button { justify-self: start; }
   .filters { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; margin-bottom: 1rem; }
-  .filters label { max-width: 100%; }
+  .filters label {
+    display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: var(--space);
+    min-width: 0; max-width: 100%; overflow-wrap: anywhere; font-size: .875rem; font-weight: 500;
+  }
+  .filters select { min-width: 0; font-weight: 400; text-overflow: ellipsis; }
   .filters:not(:has(label, #annotate-quote)):has(#count:empty) { display: none; }
   #annotate-quote { border-color: transparent; text-decoration: underline; text-underline-offset: .22em; padding-inline: .25rem; }
   #count { margin-left: auto; }
-  .views { display: grid; gap: 1rem; min-height: 20rem; }
+  .views { display: grid; grid-template-columns: minmax(0, 1fr); gap: calc(3 * var(--space)); align-items: start; }
   @media (min-width: 54rem) {
     .views:has(.table-scroll) { grid-template-columns: minmax(0, 3fr) minmax(20rem, 2fr); }
   }
@@ -345,16 +349,16 @@ function page(title, body, showHome = false) {
   .views .table-scroll { max-height: 65vh; }
   #custom iframe { display: block; width: 100%; height: 65vh; border: 0; }
   #custom [role=alert] { margin: 1rem; }
-  #preset .table-scroll { max-height: 52vh; overflow-wrap: normal; }
+  #preset :is(.table-scroll, .bench-list) { max-height: 52vh; }
+  #preset .table-scroll { overflow-wrap: normal; }
   #preset tbody tr[data-key] { cursor: pointer; }
   @media (width < 48rem) {
     #preset .bench-split > :first-child :is(.bench-list, .table-scroll):has([aria-pressed=true], :checked) {
       max-height: clamp(8rem, 18vh, 12rem);
     }
-    .filters:has(+ #preset) label { display: flex; align-items: center; gap: .5rem; flex: 1 1 9rem; min-width: 0; }
-    .filters:has(+ #preset) select { flex: 1; min-width: 0; }
+    .filters label { flex: 1 1 9rem; }
   }
-  .row-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+  .row-actions { display: flex; flex-wrap: wrap; gap: var(--space); white-space: nowrap; }
   .workbench { margin-top: 0; }
   .workbench-bar {
     position: sticky; top: 0; z-index: 2;

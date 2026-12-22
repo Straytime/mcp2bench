@@ -37,6 +37,57 @@ Save under the same ID to keep the address.
 Check the saved page via `open_workbench`. Reopening resets inputs,
 selection and call results. It never replays writes.
 
+## Design the task area
+
+The runner provides Home, the workbench title, **标注** (Annotate) and
+**问 Agent** (Ask Agent), even above a full custom view. Leave those
+controls to the runner. It also renders declared filters, the clear-selection
+control, source permissions and write confirmation. Selecting a record
+updates the task. Asking a question or annotating opens a separate draft.
+
+Choose the layout, density, visualizations and interactions that suit the
+task. Decide where actions belong, when they are available and what a
+result means. For example, a table helps compare runs across branches.
+A list beside details suits reading one run at a time. Both can use the
+same records and actions.
+
+### Jade defaults (青瓷)
+
+Presets, custom components and both kinds of top-level custom view load
+the same styles automatically. Request `get_workbench_design({ "section": "css" })`
+to inspect them. Existing definitions pick up the defaults on reopen.
+
+- Use dark `--ink` on near-white `--surface`, `--muted` for secondary text
+  and deep green `--accent` for actions. Use `--selected` with a visible mark
+  or label for the current choice. Reserve `--subtle` and `--line` for
+  grouping or separating information.
+- The brand and main title use the serif `--font-title`. Inherit the
+  sans-serif `--font-body` for text, data and controls. Use `h2` for
+  sections, `.muted` for supporting text and `--radius` for control corners.
+  Prefer weight and spacing to extra borders. Allow one `--space` (8px)
+  between related controls and two or three between groups.
+- Use labelled native controls, `.primary` on the main button and
+  `disabled` when unavailable. Preserve visible keyboard focus when data
+  changes. Use `aria-pressed` on selectable buttons. Explain empty results
+  and give a next step. Use `role="status"` for updates and `role="alert"`
+  for errors. Pair `--success`, `--warning` or `--danger` with explicit text.
+
+### Reuse in custom HTML
+
+| Need | Shared class |
+| --- | --- |
+| Controls or sections | `.bench-row` wraps, `.bench-stack` stacks and `.bench-grid` fits equal columns to the available width. |
+| Two related areas | `.bench-split` gives the second child more space and stacks both in a narrow container. |
+| Form fields | Use `.bench-form` on a fieldset with a label around each control. |
+| Selectable records | Put buttons with `strong` and optional `small` text inside `.bench-list`. Wrap wide tables in `.table-scroll` to scroll locally. |
+| Record details | Apply `.bench-detail` to a `dl`, `.bench-text` to preserve line breaks and `.bench-status` to a short status. |
+
+When the task needs a different treatment or the user requests one,
+put overrides in that component's or view's `css`. It loads after the
+defaults in an isolated frame. For example, a dense chart can set
+`.plot { --space: 4px }` without changing other components or public
+controls. Keep labels readable and check the narrow layout.
+
 ## Compose a preset
 
 Supply `id`, `title`, one root `preset` component and a fixed query or
@@ -152,37 +203,18 @@ can repeat the action on each update.
   bindings, permissions, confirmation and receipt rules. It takes only
   the ID. Watch `results[id]` for updates.
 
-Give chart buttons an `aria-label` with the date and count. In pick mode,
+Give chart buttons an `aria-label` with the date and count. In annotation mode,
 clicking a bar captures its label without filtering. Users can quote text
 inside a component or crop a PNG across it and neighboring components.
 Use the same `read_workbench_selection` flow for all three.
 
-## Shared layout and style
-
-- The runner supplies the title, filters, navigation and a clear-selection
-  button when a record is selected. Put one short heading and the most
-  useful comparison or next step at the top.
-- Keep `columns` for a table with a companion view. Omit `columns` for a full
-  custom view. With `query` or `queries`, either layout needs a unique,
-  stable `rowKey` such as `/id`. An input-only view can start with just
-  `id`, `title`, `custom` and `calls`.
-  Use flexible widths and wrapping. The companion stacks below the table on
-  narrow screens.
-- The runner loads the same CSS for presets and custom views. Reuse
-  `.bench-row`, `.bench-stack`, `.bench-grid` or `.bench-split` for layout,
-  `.bench-detail` on a `dl`, `.bench-text` for preformatted passages and
-  `.bench-status` for short status labels. Wrap dense tables in
-  `.table-scroll` to keep scrolling local.
-- Inherit the system font. Use `h2` for a section title and `.muted` for
-  secondary text. Use `--space` (8px) for related controls and double it
-  between groups.
-- Use `--ink` on `--surface`, `--line` for separators and `--accent` for
-  actions. Native labelled controls include focus and disabled states.
-  Use `aria-pressed` for selections, `.primary` for the main button,
-  `role="status"` for updates and `role="alert"` for errors. Pair color
-  with text. Show a helpful message when no rows match.
-
 ## Top-level custom views
+
+Keep `columns` for a companion beside a table. It moves below the table
+on narrow screens. Omit `columns` for a full custom view. With `query`
+or `queries`, either layout needs a unique, stable `rowKey` such as `/id`.
+An input-only view can start with just `id`, `title`, `custom` and `calls`.
+Users can annotate the view as a whole. Cropping inside it is unavailable.
 
 Request `example` for a chart alongside a table, `actionExample` for a
 row action with text, `searchExample` for interactive reading or

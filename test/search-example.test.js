@@ -69,6 +69,7 @@ test('the guide example waits for submission and opens the chosen section as tex
   first.click();
   assert.match(find('[role=status]').textContent, /正在读取/);
   await t.waitFor(() => assert.equal(find('#detail').textContent, body));
+  assert.ok(find('[role=status]').textContent.includes(find('#quote').textContent));
   assert.deepEqual(calls[1], { url: chapter.url, anchor: 'transport' });
   assert.equal(find('#title').textContent, 'MCP · Transport');
   assert.equal(find('#url').textContent, chapter.url);

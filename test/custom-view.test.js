@@ -13,7 +13,14 @@ test('a host can discover the design guide, actual shared styles and a mixed wor
   const { design, css, example } = (await call(client, guide.name, {})).structuredContent;
   assert.match(design, /columns.*first/i);
   assert.match(design, /selectedKey/);
-  assert.match(css, /--accent:/);
+  for (const name of ['--accent', '--font-title', '--font-body', '--space', '--radius', '.bench-list', '.bench-form']) {
+    assert.ok(design.includes(name), 'The guide should explain ' + name);
+    assert.ok(css.includes(name), 'Shared styles should supply ' + name);
+  }
+  for (const control of ['标注', '问 Agent']) {
+    assert.ok(design.includes(control));
+    assert.ok(!example.custom.html.includes(control));
+  }
   assert.match(example.custom.js, /bench\.select\(/);
   assert.ok(example.columns.length);
 });
@@ -227,8 +234,11 @@ test('the table and custom chart share live selection and filtering clears exact
   await t.waitFor(() => assert.equal(custom.querySelectorAll('button').length, 2));
   document.querySelector('[aria-label="选择 42"]').click();
   await t.waitFor(() => assert.equal(selectedBar(), 'main · 120 秒 · 已选中'));
-  custom.querySelectorAll('button')[1].click();
+  const release = custom.querySelectorAll('button')[1];
+  release.focus();
+  release.click();
   await t.waitFor(() => assert.equal(selectedBar(), 'release · 60 秒 · 已选中'));
+  assert.equal(custom.activeElement.getAttribute('aria-pressed'), 'true', 'Focus stays on the selected bar');
   assert.equal(picked(), '43');
   change('release');
   await t.waitFor(() => assert.equal(custom.querySelectorAll('button').length, 1));
@@ -303,6 +313,7 @@ test('the example confirms the selected row and submits text to a nullable argum
   await t.waitFor(() => assert.ok(custom.querySelector('#chart button')));
   custom.querySelector('#chart button').click();
   await t.waitFor(() => assert.equal(document.querySelector('tbody input:checked')?.value, '42'));
+  assert.match(custom.querySelector('textarea').labels[0].textContent, /必填/);
   custom.querySelector('textarea').value = 'review <run>\n& retry';
   custom.querySelector('.primary').click();
   await t.waitFor(() => assert.ok(document.querySelector('dialog[open]')));

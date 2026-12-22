@@ -15,14 +15,14 @@ const example = {
   columns: [{ label: '分支', path: '/branch' }, { label: '用时（秒）', path: '/seconds' }],
   filters: [{ id: 'branch', label: '分支', path: '/branch' }],
   custom: {
-    html: '<h2>用时对比</h2><div id="chart"></div>',
-    css: '#chart { display: grid; gap: var(--space); } button { display: grid; gap: var(--space); text-align: left; } progress { width: 100%; }',
+    html: '<h2>用时对比</h2><div class="bench-list" id="chart"></div>',
+    css: 'progress { width: 100%; }',
     js: `const chart = document.querySelector('#chart');
 bench.subscribe(({ rows, selectedKey }) => {
-  chart.textContent = rows.length ? '' : '暂无记录';
+  if (!rows.length || chart.childElementCount !== rows.length) chart.textContent = rows.length ? '' : '暂无记录';
   const max = Math.max(1, ...rows.map(row => row.record.seconds));
-  for (const { key, record } of rows) {
-    const item = document.createElement('button');
+  for (const [index, { key, record }] of rows.entries()) {
+    const item = chart.children[index] ?? chart.appendChild(document.createElement('button'));
     const selected = key === selectedKey;
     item.textContent = record.branch + ' · ' + record.seconds + ' 秒' + (selected ? ' · 已选中' : '');
     item.setAttribute('aria-pressed', selected);
@@ -31,7 +31,6 @@ bench.subscribe(({ rows, selectedKey }) => {
     bar.max = max;
     bar.value = record.seconds;
     item.append(bar);
-    chart.append(item);
   }
 });`,
   },
@@ -47,7 +46,10 @@ const actionExample = {
   }],
   custom: {
     ...example.custom,
-    html: example.custom.html + '<p><label>备注 <textarea required></textarea></label></p><button class="primary" disabled>核对备注</button>',
+    html: example.custom.html + `<div class="bench-form">
+  <label>备注（必填）<textarea required></textarea></label>
+  <button class="primary" disabled>核对备注</button>
+</div>`,
     js: example.custom.js + `
 const note = document.querySelector('textarea');
 const review = document.querySelector('.primary');

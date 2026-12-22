@@ -6,35 +6,30 @@ export const searchExample = {
   ],
   custom: {
     html: `<h2 id="heading">搜索文档</h2>
-<div class="bar">
+<div class="bench-row">
   <input id="query" type="search" aria-label="搜索 OpenAI 文档" placeholder="输入关键词，例如 MCP Streamable HTTP">
   <button class="primary" id="search">搜索</button>
 </div>
 <p id="status" role="status">搜索后点选一条结果，在这里阅读原文。</p>
 <div id="error" role="alert"></div>
-<main>
-  <div id="results"></div>
+<main class="bench-split">
+  <div id="results" class="bench-list"></div>
   <article hidden>
-    <header class="bar">
+    <header class="bench-row">
       <h2 id="title"></h2>
       <button id="quote">引用选中段落</button>
     </header>
     <div id="url" class="muted"></div>
-    <div id="detail"></div>
+    <div id="detail" class="bench-text"></div>
   </article>
 </main>`,
-    css: `.bar { display: flex; gap: var(--space); }
-input { flex: 1; min-width: 0; }
-main { display: grid; grid-template-columns: 1fr 2fr; gap: calc(2 * var(--space)); }
-#results, article { min-width: 0; max-height: calc(100vh - 10rem); overflow: auto; }
-#results button { width: 100%; text-align: left; margin-bottom: var(--space); }
-small { display: block; font-weight: 400; }
+    css: `input { flex: 1; }
+#results, article { max-height: max(14rem, 100vh - 10rem); overflow: auto; }
 header { position: sticky; top: 0; background: var(--surface); padding-bottom: var(--space); align-items: start; }
 #title { flex: 1; margin: 0; }
-#detail { margin-top: 1rem; white-space: pre-wrap; line-height: 1.7; }
-@media (max-width: 42rem) {
-  main { grid-template-columns: 1fr; }
-  #results:has([aria-pressed=true]) { max-height: 30vh; }
+#detail { margin-top: 1rem; line-height: 1.7; }
+@media (max-width: 49rem) {
+  #results:has([aria-pressed=true]) { max-height: max(8rem, 30vh); }
 }`,
     js: `const find = selector => document.querySelector(selector);
 const input = find('#query');
@@ -102,7 +97,7 @@ async function openResult(button, context, anchor) {
   if (body === undefined) return;
   detail.textContent = body;
   article.scrollTop = 0;
-  statusLine.textContent = '选中正文后，可引用到下方提问区。';
+  statusLine.textContent = '选中原文后，点击「引用选中段落」加入提问草稿。';
   quote.disabled = false;
   quote.onclick = () => {
     const selection = getSelection();

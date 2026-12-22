@@ -79,6 +79,8 @@ async function openExample(t, {
 
 test('the guide form previews locally, confirms both writes and reads back the new issue on the same page', async t => {
   const { find, review, requests } = await openExample(t);
+  assert.match(find('#title').labels[0].textContent, /必填/);
+  assert.equal(find('#title').required, true);
   assert.ok(find('article').textContent.includes(body));
   assert.ok(find('article').textContent.includes(comment));
   assert.deepEqual(requests, []);
