@@ -22,7 +22,7 @@ export function mountComposer(data) {
   }
 
   const draft = mountDraft(data, refresh);
-  const excerpt = form.querySelector('#annotate-quote');
+  const excerpt = document.querySelector('#annotate-quote');
   excerpt?.addEventListener('mousedown', event => event.preventDefault());
   excerpt?.addEventListener('click', async () => {
     const frame = document.activeElement;
@@ -36,7 +36,7 @@ export function mountComposer(data) {
         return draft.quote(selection.toString(), section.quoteContext ?? { title: section.querySelector(':scope > h2')?.textContent });
       }
     }
-    announce(status, '请先在工作台中选中要摘录的文字。', 'alert');
+    draft.quote();
   });
 
   function setBusy(busy) {
@@ -58,15 +58,7 @@ export function mountComposer(data) {
   });
   copy?.addEventListener('click', () => deliver(false));
 
-  return {
-    quote(text, context) {
-      if (typeof text !== 'string' || !text.trim()) {
-        announce(status, '请先在自定义视图中选中要引用的文字。', 'alert');
-        return;
-      }
-      draft.quote(text, context);
-    },
-  };
+  return { quote: draft.quote, updateTable: draft.updateTable };
 
   async function deliver(send) {
     setBusy(true);

@@ -13,6 +13,9 @@ function elementTargets({ rows, columns, filters, custom }) {
   document.querySelectorAll('.filters label').forEach((label, i) => {
     register(label, { type: 'filter', filter: filters[i] });
   });
+  for (const button of document.querySelectorAll('form.filters button, #clear')) {
+    register(button, { type: 'component', component: 'button', value: button.textContent });
+  }
   const offset = custom ? 1 : 0;
   if (custom) register(document.querySelector('#custom'), { type: 'custom' });
   const heading = document.querySelector('thead tr');
@@ -29,6 +32,9 @@ function elementTargets({ rows, columns, filters, custom }) {
     const row = rows[index];
     if (!row) return;
     const identity = { source: row.source, rowKey: row.key, rowPosition: row.rowPosition };
+    for (const button of line.querySelectorAll('.row-actions button')) {
+      register(button, { type: 'component', component: 'button', value: button.textContent, ...identity });
+    }
     const cells = columns.map((column, i) => {
       const cell = line.cells[i + offset];
       const link = cell.querySelector('a');
@@ -63,21 +69,30 @@ function visibleContent(node) {
 export function mountDraft(data, onChange) {
   const content = document.querySelector('#workbench-content');
   const question = document.querySelector('#question');
+  const ask = document.querySelector('#ask-agent');
   const placeholder = question.placeholder;
-  const pick = document.querySelector('#annotate-element');
-  const region = document.querySelector('#annotate-region');
+  const pick = document.querySelector('#annotate');
   const image = document.querySelector('#crop-preview');
   const exit = document.querySelector('#cancel-annotation');
   const hint = document.querySelector('#annotation-hint');
-  const pointHint = '点击高亮元素可换选，按 Esc 退出标注。';
+  const pointHint = '点击选取元素，拖动截取画面。按 Esc 退出标注。';
   const preview = document.querySelector('#selection');
   const clear = document.querySelector('#clear-selection');
-  const target = elementTargets(data);
-  const crop = mountCrop(content, hint, select, onChange);
-  let mode;
+  let target = elementTargets(data);
+  const crop = mountCrop(content, hint, point, select, onChange);
+  let annotating = false;
   let hover;
   let highlightedElement;
   let selection;
+
+  function showDraft(open, focus = true) {
+    if (!open && annotating) setMode(false);
+    question.form.hidden = !open;
+    ask.setAttribute('aria-expanded', String(open));
+    if (focus) (open ? question : ask).focus({ preventScroll: true });
+  }
+
+  ask.addEventListener('click', () => showDraft(question.form.hidden));
 
   function showHover(element) {
     hover?.removeAttribute('data-annotation-hover');
@@ -86,23 +101,23 @@ export function mountDraft(data, onChange) {
   }
 
   function setMode(next) {
-    mode = next;
-    content.dataset.annotationMode = mode;
-    if (mode !== 'element') highlightedElement?.removeAttribute('data-annotation-selected');
+    annotating = next;
+    content.toggleAttribute('data-annotation-mode', annotating);
+    if (!annotating) highlightedElement?.removeAttribute('data-annotation-selected');
     if (crop.active()) crop.stop();
-    for (const frame of content.querySelectorAll('iframe')) frame.inert = Boolean(mode);
-    pick.setAttribute('aria-pressed', String(mode === 'element'));
-    region.setAttribute('aria-pressed', String(mode === 'region'));
-    exit.hidden = hint.hidden = !mode;
-    announce(hint, mode === 'element' ? pointHint : '拖动框选工作台，按 Esc 退出标注。');
+    for (const frame of content.querySelectorAll('iframe')) frame.inert = annotating;
+    pick.setAttribute('aria-pressed', String(annotating));
+    exit.hidden = hint.hidden = !annotating;
+    announce(hint, pointHint);
     for (const element of content.querySelectorAll('td[data-annotation-target]:not(:has(button, input)), th[data-annotation-target], #custom')) {
-      if (mode === 'element') element.tabIndex = 0;
+      if (annotating) element.tabIndex = 0;
       else element.removeAttribute('tabindex');
     }
     showHover();
   }
 
-  function select(context, label = '', highlight) {
+  function select(context, label = '', highlight, focus) {
+    announce(hint, pointHint);
     highlightedElement?.removeAttribute('data-annotation-selected');
     highlightedElement = highlight;
     highlightedElement?.setAttribute('data-annotation-selected', '');
@@ -113,7 +128,13 @@ export function mountDraft(data, onChange) {
     preview.value = label;
     question.placeholder = selection ? '可选填说明…' : placeholder;
     clear.hidden = !selection;
+    if (selection) showDraft(true, focus);
     onChange();
+  }
+
+  function point(event) {
+    const candidate = target(event.target);
+    if (candidate) choose(candidate, event);
   }
 
   async function choose({ context, section, highlight }, event) {
@@ -122,6 +143,7 @@ export function mountDraft(data, onChange) {
       const frame = section.querySelector('iframe');
       const box = frame.getBoundingClientRect();
       const value = await frame.inspect({ type: 'point', x: event.clientX - box.left, y: event.clientY - box.top });
+      if (!annotating) return;
       if (!value?.trim()) return announce(hint, '未读到元素内容，原稿已保留。请重新点选。', 'alert');
       context = { type: 'component', component: 'custom', label: frame.title, value };
     } else if (section) {
@@ -135,7 +157,6 @@ export function mountDraft(data, onChange) {
         ...(row && { rowKey: row.key, source: row.source, record: row.record }),
       };
     }
-    announce(hint, pointHint);
     const params = new URLSearchParams(location.search);
     const filters = {};
     for (const { id } of data.filters) {
@@ -151,30 +172,28 @@ export function mountDraft(data, onChange) {
     const label = [context.label ?? labels[context.type], context.column?.label, context.filter?.label, value, record];
     if (context.type === 'custom') label.push(...Object.values(filters));
     const filterKeys = data.filterKeys ?? undefined;
-    select({ workbench: data.id, filters, filterKeys, ...context, value }, label.filter(Boolean).join(' · '), highlight);
+    const focus = !event?.key?.startsWith('Arrow');
+    select({ workbench: data.id, filters, filterKeys, ...context, value }, label.filter(Boolean).join(' · '), highlight, focus);
   }
 
   question.addEventListener('input', onChange);
   clear.addEventListener('click', () => select());
-  pick.addEventListener('click', () => setMode(mode === 'element' ? '' : 'element'));
-  region.addEventListener('click', () => setMode(mode === 'region' ? '' : 'region'));
+  pick.addEventListener('click', () => setMode(!annotating));
   exit.addEventListener('click', () => {
-    const previous = mode === 'region' ? region : pick;
-    setMode('');
-    previous.focus();
+    setMode(false);
+    pick.focus({ preventScroll: true });
   });
 
   content.addEventListener('pointerover', event => {
-    if (mode === 'element') showHover(target(event.target)?.highlight);
+    if (annotating) showHover(target(event.target)?.highlight);
   });
   content.addEventListener('pointerleave', () => showHover());
   content.addEventListener('pointerdown', event => {
-    if (mode === 'region' && !region.disabled) crop.start(event);
-    else if (mode && event.target.matches('select')) event.preventDefault();
+    if (annotating && !pick.disabled) crop.start(event);
   });
 
   document.addEventListener('keydown', event => {
-    if (!mode) return;
+    if (!annotating) return;
     if (event.key === 'Escape') {
       event.preventDefault();
       exit.click();
@@ -183,31 +202,29 @@ export function mountDraft(data, onChange) {
     if (!content.contains(event.target) || event.key === 'Tab') return;
     event.stopPropagation();
     if (event.target.matches('select, input, textarea')) event.preventDefault();
-    if (mode === 'element' && event.target.matches('input[type=radio]') && ['ArrowUp', 'ArrowDown'].includes(event.key)) {
+    if (event.target.matches('input[type=radio]') && ['ArrowUp', 'ArrowDown'].includes(event.key)) {
       const row = event.target.closest('tr');
       const next = event.key === 'ArrowDown' ? row.nextElementSibling : row.previousElementSibling;
       const radio = next?.querySelector('input[type=radio]');
       if (radio) {
         radio.focus();
-        choose(target(radio));
+        choose(target(radio), event);
       }
     }
     if (event.key === 'Enter' || event.key === ' ') {
       event.preventDefault();
-      const candidate = target(event.target);
-      if (mode === 'element' && candidate) choose(candidate);
+      point(event);
     }
   }, true);
 
   content.addEventListener('auxclick', event => {
-    if (mode) event.preventDefault();
+    if (annotating) event.preventDefault();
   });
   content.addEventListener('click', event => {
-    if (!mode) return;
+    if (!annotating) return;
     event.preventDefault();
     event.stopPropagation();
-    const candidate = target(event.target);
-    if (mode === 'element' && candidate) choose(candidate, event);
+    if (!event.detail) point(event);
   }, true);
 
   async function prepareMessage() {
@@ -226,8 +243,16 @@ export function mountDraft(data, onChange) {
 
   return {
     prepareMessage,
+    updateTable(next) {
+      data = next;
+      target = elementTargets(data);
+    },
     quote(text, context) {
       if (pick.disabled) return;
+      if (typeof text !== 'string' || !text.trim()) {
+        showDraft(true);
+        return announce(document.querySelector('#ask-status'), '请先在工作台中选中要摘录的文字。', 'alert');
+      }
       const quote = { workbench: data.id, type: 'quote', text };
       for (const field of ['title', 'url', 'query']) {
         const value = context?.[field];
@@ -239,12 +264,12 @@ export function mountDraft(data, onChange) {
     valid: () => !crop.active() && Boolean(selection || question.value.trim()),
     clear() {
       question.value = '';
-      setMode('');
+      setMode(false);
       select();
     },
     setBusy(busy) {
       question.readOnly = busy;
-      for (const button of [pick, region, exit, clear]) button.disabled = busy;
+      for (const button of [pick, exit, clear]) button.disabled = busy;
     },
   };
 }

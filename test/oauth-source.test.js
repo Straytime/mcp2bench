@@ -188,8 +188,10 @@ async function openConsent(connectionUrl) {
   const startForm = connection.querySelector('form:has([name=operation][value=oauth])');
   assert.ok(startForm, 'The connection page offers official OAuth');
   const progress = await documentAt(await submit(startForm, { operation: 'oauth' }));
-  assert.match(progress.body.textContent, /等待.*授权/);
+  assert.match(progress.querySelector('[role=status]').textContent, /等待.*授权/);
   const link = progress.querySelector('a[rel=noreferrer]');
+  assert.equal(progress.querySelector('a[rel=noreferrer], input[type=password]'), link,
+    'Continue account authorization before offering another credential');
   return { progress, consent: await documentAt(await fetch(link.href)) };
 }
 
@@ -315,11 +317,13 @@ test('cancelled, invalid and failed OAuth callbacks preserve the working authori
   assert.equal(provider.exchanges, 1);
 
   const replay = await documentAt(await fetch(originalCallback));
-  assert.match(replay.body.textContent, /授权已失效/);
+  assert.match(replay.querySelector('[role=alert]')?.textContent ?? '', /授权已失效.*原连接仍可用/);
 
   const providerCancelled = await openConsent(connectionUrl);
   const denial = await providerCallback(providerCancelled.consent, 'deny');
-  assert.match((await documentAt(await fetch(denial))).body.textContent, /授权已取消/);
+  const cancelled = await documentAt(await fetch(denial));
+  assert.match(cancelled.querySelector('[role=status]').textContent, /授权已取消.*原连接仍可用/);
+  assert.equal(cancelled.querySelector('[role=alert]'), null);
 
   const locallyCancelled = await openConsent(connectionUrl);
   const cancelForm = locallyCancelled.progress.querySelector('form:has([name=operation][value=cancel-oauth])');
@@ -334,14 +338,19 @@ test('cancelled, invalid and failed OAuth callbacks preserve the working authori
   assert.match((await documentAt(await fetch(wrongState))).body.textContent, /授权已失效/);
   const wrongSource = new URL(callback);
   wrongSource.pathname = callback.pathname.replace(source, otherConnection.source);
-  assert.match((await documentAt(await fetch(wrongSource))).body.textContent, /授权已失效/);
+  const unconnected = await documentAt(await fetch(wrongSource));
+  assert.match(unconnected.querySelector('[role=alert]').textContent, /授权已失效/);
+  assert.doesNotMatch(unconnected.body.textContent, /原连接仍可用/);
   const wrongIssuer = new URL(callback);
   wrongIssuer.searchParams.set('iss', 'https://incorrect.example');
   assert.match((await documentAt(await fetch(wrongIssuer))).body.textContent, /授权已失效/);
   assert.equal(provider.exchanges, 1);
 
   const failed = await documentAt(await fetch(callback));
-  assert.match(failed.body.textContent, /OAuth 授权失败/);
+  assert.match(failed.querySelector('[role=alert]').textContent, /OAuth 授权失败.*原连接仍可用/);
+  for (const page of [replay, cancelled, failed]) {
+    assert.doesNotMatch(page.body.textContent, /已连接。|告诉 Agent 已完成连接/);
+  }
   assert.match(failed.body.textContent, /重新进行 OAuth 授权/);
   assert.equal(provider.exchanges, 2, 'the unverified replacement got one token exchange');
   assert.equal(provider.refreshes, 0);

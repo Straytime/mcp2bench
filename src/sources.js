@@ -53,6 +53,11 @@ function acceptsText(schema) {
 
 class SourceAuthorizationError extends SourceConnectionError {}
 
+const connectionHints = {
+  401: '来源未接受凭据（HTTP 401）。请检查凭据后重试。',
+  403: '来源拒绝访问（HTTP 403）。请确认账号有访问权限后重试。',
+};
+
 function authorizationRejection(error) {
   if (error instanceof StreamableHTTPError && [401, 403].includes(error.code)) {
     return `Authorization rejected (HTTP ${error.code}).`;
@@ -114,7 +119,9 @@ export async function createSources(sourcesFile, env, dataDir, connectionUrl, cu
       error => {
         const detail = authorizationRejection(error) ?? (usingOAuth ? 'Could not validate OAuth.' :
           'Could not discover tools. Check the MCP endpoint URL and try again.');
-        throw new SourceConnectionError(source, detail, reconnectUrl);
+        const failure = new SourceConnectionError(source, detail, reconnectUrl);
+        if (error instanceof StreamableHTTPError) failure.connectionHint = connectionHints[error.code];
+        throw failure;
       },
       error => {
         const detail = authorizationRejection(error);
@@ -149,7 +156,7 @@ export async function createSources(sourcesFile, env, dataDir, connectionUrl, cu
     });
   }
 
-  async function describeConnection(record) {
+  async function describeConnection(record, forPage = false) {
     const { source, label, cursorConnector, credential, url } = record;
     const reference = { source, label, connectionUrl: connectionUrl(source), cursorConnector };
     if (!credential) {
@@ -168,7 +175,8 @@ export async function createSources(sourcesFile, env, dataDir, connectionUrl, cu
         withManagedSource(current, (_, tools) => tools));
       return { ...reference, status: 'ready', tools };
     } catch (error) {
-      return { ...reference, status: 'connection_required', error: error.message };
+      const message = forPage ? error.connectionHint ?? error.message : error.message;
+      return { ...reference, status: 'connection_required', error: message };
     }
   }
 
@@ -235,7 +243,7 @@ export async function createSources(sourcesFile, env, dataDir, connectionUrl, cu
       await cursor.close();
     },
     async connectionPageState(source) {
-      const current = await describeConnection(source);
+      const current = await describeConnection(source, true);
       const login = cursorLogins.get(source.source);
       return {
         ...current, cursorLoginUrl: login?.url, cursorLoginError: login?.error,
@@ -289,7 +297,7 @@ export async function createSources(sourcesFile, env, dataDir, connectionUrl, cu
           return { ...reference, error: error.message };
         }
       }));
-      return [...configured, ...await Promise.all((await connections.list()).map(describeConnection))];
+      return [...configured, ...await Promise.all((await connections.list()).map(source => describeConnection(source)))];
     },
     async read({ source, tool, args = {} }, inputs, raw) {
       return withTool({ source, tool }, 'read', async (callTool, { inputSchema }) => {

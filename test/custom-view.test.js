@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { openWorkbenchPage } from './workbench-page.js';
 import { z } from 'zod';
-import { call, startRunner, startSource, stop } from './helpers.js';
+import { call, copySelection, startRunner, startSource, stop } from './helpers.js';
 
 test('a host can discover the design guide, actual shared styles and a mixed workbench example', async t => {
   const { client } = await startRunner(t);
@@ -13,7 +13,14 @@ test('a host can discover the design guide, actual shared styles and a mixed wor
   const { design, css, example } = (await call(client, guide.name, {})).structuredContent;
   assert.match(design, /columns.*first/i);
   assert.match(design, /selectedKey/);
-  assert.match(css, /--accent:/);
+  for (const name of ['--accent', '--font-title', '--font-body', '--space', '--radius', '.bench-list', '.bench-form']) {
+    assert.ok(design.includes(name), 'The guide should explain ' + name);
+    assert.ok(css.includes(name), 'Shared styles should supply ' + name);
+  }
+  for (const control of ['标注', '问 Agent']) {
+    assert.ok(design.includes(control));
+    assert.ok(!example.custom.html.includes(control));
+  }
   assert.match(example.custom.js, /bench\.select\(/);
   assert.ok(example.columns.length);
 });
@@ -142,6 +149,12 @@ async function openPage(t, client, workbench, search = '') {
   return openWorkbenchPage(t, url);
 }
 
+test('the build duration example suggests how to find records when a branch is empty', async t => {
+  const { client, example } = await builds(t);
+  const { custom } = await openPage(t, client, example, '?branch=archived');
+  await t.waitFor(() => assert.match(custom.querySelector('#chart').textContent, /暂无记录.*全部/));
+});
+
 test('a question can be copied verbatim from a table without a row key, a mixed view or a full custom view', async t => {
   const { client, example } = await builds(t);
   const { custom, rowKey, ...table } = example;
@@ -153,6 +166,11 @@ test('a question can be copied verbatim from a table without a row key, a mixed 
     navigator.clipboard = { async writeText(text) { clipboard = text; } };
     const question = document.querySelector('textarea');
     assert.ok(question?.labels.length, 'a labelled question field');
+    assert.equal(question.form.hidden, true);
+    assert.equal(document.querySelector('header h1').textContent, workbench.title);
+    document.querySelector('#ask-agent').click();
+    assert.equal(question.form.hidden, false);
+    assert.equal(document.activeElement, question);
     const copy = question.form.querySelector('[type=submit]');
     assert.match(copy.textContent, /复制问题/);
     assert.equal(copy.disabled, true);
@@ -174,6 +192,7 @@ test('a blocked clipboard leaves a selectable message and an editable question',
   const { document } = await openPage(t, client, example);
   const { navigator, Event, DOMException } = document.defaultView;
   navigator.clipboard = { async writeText() { throw new DOMException('Denied', 'NotAllowedError'); } };
+  document.querySelector('#ask-agent').click();
   const question = document.querySelector('textarea');
   question.value = '为什么变慢了？';
   question.dispatchEvent(new Event('input'));
@@ -221,8 +240,11 @@ test('the table and custom chart share live selection and filtering clears exact
   await t.waitFor(() => assert.equal(custom.querySelectorAll('button').length, 2));
   document.querySelector('[aria-label="选择 42"]').click();
   await t.waitFor(() => assert.equal(selectedBar(), 'main · 120 秒 · 已选中'));
-  custom.querySelectorAll('button')[1].click();
+  const release = custom.querySelectorAll('button')[1];
+  release.focus();
+  release.click();
   await t.waitFor(() => assert.equal(selectedBar(), 'release · 60 秒 · 已选中'));
+  assert.equal(custom.activeElement.getAttribute('aria-pressed'), 'true', 'Focus stays on the selected bar');
   assert.equal(picked(), '43');
   change('release');
   await t.waitFor(() => assert.equal(custom.querySelectorAll('button').length, 1));
@@ -261,13 +283,16 @@ test('a mixed table button reviews its own row and fixed arguments before writin
   const { document } = await openPage(t, client, actionExample);
   document.querySelector('[aria-label="选择 42"]').click();
   const actionButton = document.querySelector('tbody tr:nth-child(2) button');
-  for (const mode of ['#annotate-element', '#annotate-region']) {
-    document.querySelector(mode).click();
-    actionButton.click();
-    assert.equal(document.querySelector('dialog').open, false);
-    assert.equal(document.querySelector('tbody input:checked').value, '42');
-    assert.deepEqual(writes, []);
-  }
+  document.querySelector('header [aria-pressed]').click();
+  actionButton.click();
+  assert.equal(document.querySelector('dialog').open, false);
+  assert.equal(document.querySelector('tbody input:checked').value, '42');
+  assert.deepEqual(writes, []);
+  assert.match(document.querySelector('#selection').value, /添加备注.*43/);
+  const { read } = await copySelection(t, document, client);
+  const selection = (await read()).structuredContent;
+  assert.equal(selection.value, '添加备注');
+  assert.equal(selection.rowKey, '43');
   document.querySelector('#cancel-annotation').click();
   actionButton.click();
   const dialog = document.querySelector('dialog[open]');
@@ -294,6 +319,7 @@ test('the example confirms the selected row and submits text to a nullable argum
   await t.waitFor(() => assert.ok(custom.querySelector('#chart button')));
   custom.querySelector('#chart button').click();
   await t.waitFor(() => assert.equal(document.querySelector('tbody input:checked')?.value, '42'));
+  assert.match(custom.querySelector('textarea').labels[0].textContent, /必填/);
   custom.querySelector('textarea').value = 'review <run>\n& retry';
   custom.querySelector('.primary').click();
   await t.waitFor(() => assert.ok(document.querySelector('dialog[open]')));

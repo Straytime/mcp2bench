@@ -35,6 +35,22 @@ test('an agent can preview a preset list, save its definition and reopen with fr
   assert.equal(reopened.structuredContent.rows[1].record.status, '重试中');
 });
 
+test('a saved table keeps long filter values intact and scrolls within its own area', async t => {
+  const { client, records } = await builds(t);
+  const { preset, ...base } = workbench;
+  const branch = 'fix/' + 'x'.repeat(120);
+  records[1].branch = branch;
+  const saved = await call(client, 'save_workbench', { workbench: {
+    ...base, columns: fields, filters: [{ id: 'branch', ...fields[0] }],
+  } });
+  const { document } = await openWorkbenchPage(t, saved.structuredContent.url + '?branch=' + encodeURIComponent(branch));
+  const select = document.querySelector('select');
+  assert.equal(select.value, branch);
+  assert.equal(document.querySelector('tbody td').textContent, branch);
+  assert.equal(document.defaultView.getComputedStyle(select).minWidth, '0');
+  assert.equal(document.defaultView.getComputedStyle(document.querySelector('table').parentElement).overflow, 'auto');
+});
+
 const split = {
   type: 'split', children: [
     workbench.preset,
@@ -145,6 +161,9 @@ test('arrow keys switch tabs without losing the selected build', async t => {
   list.dispatchEvent(new document.defaultView.KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
   await t.waitFor(() => assert.equal(log.getAttribute('aria-selected'), 'true'));
   assert.equal(document.activeElement, log);
+  const style = tab => document.defaultView.getComputedStyle(tab);
+  assert.ok(style(log).outline, 'Keyboard focus is visible');
+  assert.notEqual(style(log).boxShadow, style(list).boxShadow, 'The active tab also has a shape cue');
   assert.equal(panel(list).hidden, true);
   assert.equal(panel(log).hidden, false);
   assert.match(panel(log).textContent, /完毕/);
@@ -167,12 +186,18 @@ test('the same records can be selected from a table or list and open only web li
   assert.match(main.textContent, /main/);
   assert.equal(main.querySelector('a'), null);
   assert.equal(release.querySelector('a').href, records[1].url);
+  const marker = node => document.defaultView.getComputedStyle(node).boxShadow;
+  const [first, second] = document.querySelectorAll('section button');
   release.querySelector('input').click();
   assert.equal(document.querySelector('dd a').href, records[1].url);
   assert.match(document.querySelector('section button[aria-pressed=true]').textContent, /release/);
-  document.querySelector('section button').click();
+  assert.ok(marker(second));
+  assert.equal(marker(release.cells[0]), marker(second), 'Both views mark the same record');
+  first.click();
   assert.equal(main.querySelector('input').checked, true);
   assert.equal(release.querySelector('input').checked, false);
+  assert.equal(marker(main.cells[0]), marker(first));
+  assert.notEqual(marker(main.cells[0]), marker(release.cells[0]));
   assert.equal(document.querySelector('dd a'), null);
   records.length = 0;
   const empty = await openWorkbenchPage(t, document.location.href);
@@ -210,21 +235,29 @@ test('preview and save report syntax errors in nested custom components', async 
   }
 });
 
-test('custom views can use the shared layout and detail styles advertised by the design guide', async t => {
+test('full and companion views can wrap a split layout and override the accent locally', async t => {
   const { client } = await builds(t);
-  const { css } = (await call(client, 'get_workbench_design', {})).structuredContent;
-  assert.match(css, /\.bench-detail/);
   const { preset, ...base } = workbench;
   const customView = {
-    html: '<div class="bench-row"><dl class="bench-detail"><dt>阶段</dt><dd>发布</dd></dl></div>',
+    html: `<div class="bench-split">
+      <div class="bench-row"><span class="bench-status" role="status">发布</span></div>
+      <dl class="bench-detail"><dt>版本</dt><dd>${'release-'.repeat(40)}</dd></dl>
+    </div>`,
+    css: ':root { --accent: #715248; }',
     js: 'void 0',
   };
-  const saved = await call(client, 'save_workbench', { workbench: { ...base, custom: customView } });
-  const { custom } = await openWorkbenchPage(t, saved.structuredContent.url);
-  await t.waitFor(() => assert.ok(custom.querySelector('dl')));
-  const display = selector => custom.defaultView.getComputedStyle(custom.querySelector(selector)).display;
-  assert.equal(display('div'), 'flex');
-  assert.equal(display('dl'), 'grid');
+  for (const columns of [undefined, fields]) {
+    const saved = await call(client, 'save_workbench', { workbench: { ...base, columns, custom: customView } });
+    const { document, custom } = await openWorkbenchPage(t, saved.structuredContent.url);
+    await t.waitFor(() => assert.ok(custom.querySelector('dl')));
+    const style = selector => custom.defaultView.getComputedStyle(custom.querySelector(selector));
+    assert.equal(style('div').flexWrap, 'wrap');
+    assert.equal(style('.bench-row').display, 'flex');
+    assert.equal(style('dl').display, 'grid');
+    assert.equal(style('[role=status]').display, 'inline-block');
+    assert.equal(style('html').getPropertyValue('--accent'), '#715248');
+    assert.notEqual(document.defaultView.getComputedStyle(document.documentElement).getPropertyValue('--accent'), '#715248');
+  }
 });
 
 test('a host can discover the preset guide and request one ready-to-use definition', async t => {
@@ -245,12 +278,38 @@ test('a host can discover the preset guide and request one ready-to-use definiti
 test('a custom picker can supply the current query record to a preset detail', async t => {
   const { client } = await builds(t);
   const picker = {
-    type: 'custom', html: '<button>发布分支</button>',
+    type: 'custom', html: '<div class="bench-list"><button>发布分支</button></div>',
     js: `document.querySelector('button').onclick = () => bench.select('43');`,
   };
   const preset = { type: 'row', children: [picker, { type: 'detail', fields }] };
   const { document, custom } = await openWorkbenchPage(t, await save(client, preset));
   await t.waitFor(() => assert.ok(custom.querySelector('button')));
+  const list = custom.defaultView.getComputedStyle(custom.querySelector('div'));
+  assert.doesNotMatch(list.maxHeight, /vh/, 'An auto-sized frame must not shrink its list to a fraction of itself');
   custom.querySelector('button').click();
   await t.waitFor(() => assert.match(document.querySelector('.bench-detail').textContent, /release.*失败/));
+});
+
+test('native and custom fields share form defaults and a denser component stays local', async t => {
+  const { client } = await builds(t);
+  const customForm = { ...output, html: `<div class="bench-form">
+    <label>版本<select><option>v1</option></select></label>
+    <label><input type="checkbox">包含预发布版</label>
+  </div>` };
+  const preset = { type: 'grid', children: [
+    { type: 'form', children: [
+      { type: 'select', label: '版本', id: 'version', options: [{ label: 'v1', value: 1 }] },
+    ] },
+    customForm,
+    { ...customForm, css: 'select { font-size: 12px; }' },
+  ] };
+  const { document, customs: [standard, dense] } = await openWorkbenchPage(t, await save(client, preset));
+  await t.waitFor(() => assert.ok(dense.querySelector('select')));
+  const style = (doc, selector) => doc.defaultView.getComputedStyle(doc.querySelector(selector));
+  assert.equal(style(standard, 'label').display, style(document, 'fieldset label').display);
+  assert.equal(style(standard, 'select').width, '100%');
+  assert.notEqual(style(standard, 'input').width, '100%', 'Checkboxes leave space for their label');
+  assert.equal(style(dense, 'select').fontSize, '12px');
+  assert.equal(style(standard, 'select').fontSize, style(document, 'fieldset select').fontSize);
+  assert.notEqual(style(document, 'fieldset select').fontSize, '12px');
 });

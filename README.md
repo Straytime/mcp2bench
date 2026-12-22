@@ -13,7 +13,7 @@ npm ci
 npm start
 ```
 
-[Open the local homepage](http://127.0.0.1:4321/) to see saved workbenches. The list starts empty.
+[Open the local homepage](http://127.0.0.1:4321/) to reopen a saved workbench by title. If the list is empty, tell your agent what you want to see and do. Try the [read-only example](#try-a-read-only-workbench) after connecting your agent.
 
 ## Connect an agent
 
@@ -33,7 +33,7 @@ Open the local project you want to use for the agent chat. Add the `mcp2bench` e
 
 1. Connect the service under MCP in your Cursor Dashboard. Ask the Agent to use that connector by its exact Dashboard name. The Agent passes it as `cursorConnector` to `request_source_connection`. The Agent can use the name shown in the host when it matches the Dashboard entry. [Cursor Dashboard](https://cursor.com/dashboard)
 2. If the runner needs to confirm your Cursor account, open the local connection page shared by the Agent. Choose the option to connect your Cursor account, open the official Cursor sign-in link, and approve the account there. Return to the local page to check the connector and account.
-3. On that page, allow writes only for tools the workbench needs. When a tool lacks a read-only annotation, enable it for queries only if you have verified it is read-only. Return to the same chat and tell the Agent the source is ready.
+3. Review the tools already allowed for read-only access. For tools without an annotation, allow queries only if you have verified the tool is read-only. Allow writes only for actions you need. Choose at most one permission per tool, save any changes and return to the same chat to tell the Agent the source is ready.
 
 Saved workbenches use the confirmed Cursor connector and account while the runner is online. You can close the Cursor chat. If the service was configured only on the desktop or the Dashboard connector is unavailable, use the direct MCP steps below on the same connection page.
 
@@ -55,7 +55,9 @@ Use the `source` from `list_source_tools` in queries, preset and custom calls, o
 
 Give the Agent the service’s Streamable HTTP MCP URL and open the local page returned by `request_source_connection`. When using direct access as a Cursor fallback, enter or correct the endpoint on the existing source page before authorizing it.
 
-Choose the service OAuth option and select the account and workspace on the service’s authorization page. If the service uses a Bearer token or API key, submit it in the local form. Confirm any query or write permissions on that page, then return to the same chat so the Agent can continue with the same source reference. When a saved workbench asks you to reconnect, use its link to reopen that source.
+Choose the service OAuth option and select the account and workspace on the service’s authorization page. If the service uses a Bearer token or API key, submit it in the local form. Check the source and connection method, save any query or write permissions as above, then return to the same chat so the Agent can continue with the same source reference.
+
+Use the reconnect link in a saved workbench to reopen that source. For HTTP 401 check the credential. For HTTP 403 check the account’s access to the service. If a replacement credential fails validation, the original connection remains in place. Review tool permissions again after changing credentials.
 
 ### GitHub Copilot CLI
 
@@ -94,9 +96,13 @@ For a workbench that accepts new searches each time, use the same connection and
 
 > Build a reusable OpenAI Docs search workbench with MCP2bench. Let me type a query, open a result on the same page and quote a passage in a question. Use `searchPreset` from `get_workbench_design`. Preview it, save it and share its address.
 
-Search for `MCP Streamable HTTP`, open a chapter and select a passage. Click **Quote selected text**. Review the excerpt, title, URL and submitted query, then add an optional question and send or copy. Try `Structured Outputs` next. Reopening the saved URL gives you an empty search box.
+Search for `MCP Streamable HTTP`, open a chapter and select a passage. Click **Quote selected text** to open a draft. Review the excerpt, title, URL and submitted query. Add an optional question, then [send or copy it](#ask-your-agent). Try `Structured Outputs` next. Reopening the saved URL gives you an empty search box.
 
 ## Compose a workbench
+
+The runner provides the homepage, source permissions, title bar, collaboration controls and write confirmation. You and your agent choose the layout, density, charts and actions in the task area, including when each action is available and how to interpret its result.
+
+Presets, custom components and custom views automatically use the shared Jade styles, including when you reopen an existing workbench. Ask the agent for `get_workbench_design` section `design` to read the [design guide](DESIGN.md#design-the-task-area) or `css` to inspect the defaults. If a task needs a different look or you request one, override styles in that component or view’s `css`. Leave the shared controls to the runner.
 
 For a simple table use `columns`, `filters` and row actions. For interactive views ask the agent to call `get_workbench_design` with a `section` from the table. Each result contains a complete definition under the requested name. Pass that object as `workbench` to `preview_workbench_draft` and `save_workbench`. Match each `source` to the reference from `list_source_tools`.
 
@@ -122,7 +128,7 @@ In a `preset`, put a component with `type: "custom"`, `html`, `js` and optional 
 
 ## Add a custom view
 
-Use top-level `custom` for a whole view or alongside `columns`. Omit `preset` in either case. Request section `design` for [DESIGN.md](DESIGN.md) or `css` for the styles already loaded in both views. Omit `section` for the full guide, including the chart `example`, interactive `searchExample`, row note `actionExample` and standalone `callExample`.
+Use top-level `custom` for a whole view or alongside `columns`. Omit `preset` in either case. Omit `section` in `get_workbench_design` for the full guide, including the chart `example`, interactive `searchExample`, row note `actionExample` and standalone `callExample`.
 
 For new custom scripts, use `calls` and `await bench.call(id, inputs)`. A standalone form needs only `id`, `title`, `custom` and `calls`. Give each call a unique `id`, a `source`, a `tool` and `access` of `"read"` or `"write"`. Put constants in `args` and list dynamic argument names in `inputArgs`. Pass an object with exactly those keys in `inputs`. Keep the JSON types of values from the draft, a selected record, a calculation or an earlier result. Preview and save validate the declarations without running the script.
 
@@ -303,17 +309,26 @@ In the two-repository table, filter by repository or branch, select a failed run
 
 Reuse the same data directory, source configuration, and port after a restart. The same address opens the saved workbench and reads current data from its sources.
 
-The workbench controls are labelled in Chinese. Type a question at the bottom of the page. Check the last six characters of the Codex conversation ID before choosing **Send to Codex**. Only this button invokes `codex queue`. Acceptance means the command succeeded. Check the original conversation for receipt and a reply.
+### Ask your agent
 
-If the destination is missing or outdated, choose **Copy question** and paste the workbench ID and original text into your chosen conversation. If the browser blocks clipboard access, copy the selected text manually. Failed or uncertain sends keep the draft. Check the original conversation before retrying. The runner never retries automatically.
+The controls are labelled in Chinese. Every workbench, including a full custom view, has a home link and title on the left and **Annotate** and **Ask Agent** on the right. Selecting records or filtering won’t open the question field. Choose **Ask Agent** to type a question. Use the same button to collapse and reopen the draft on this page without losing text or a selection.
 
-To share a selection with or without a note, use the controls next to the question field.
+| To share | What to do |
+| --- | --- |
+| An element | Choose **Annotate** and click a cell, heading, link, filter, button or component. Clicking a chart bar in a custom component picks it without applying the filter. Use **Whole row** in a plain table or the row selector beside a custom view. |
+| A region | In **Annotate**, drag across the content and release to preview only the outlined rectangle as a PNG. It can span custom and preset components. A top-level custom view cannot be cropped. Click the whole view instead. To include a record, select it before annotating. |
+| An excerpt | Outside annotation mode, select text within one preset or custom component and choose **Quote selected text**. The draft includes the exact text and any configured source details. The full custom search example has its own **Quote selected passage** button. |
 
-- **Quote selected text** keeps the exact passage selected within one preset or custom component and any configured source details.
-- **Pick element** can capture a chart bar without activating its filter. It also supports preset components, table cells, rows, headings, links, filters and entire top-level custom views. To include a record from a custom view, select it before entering this mode. The selection keeps the record and filters from that moment.
-- **Crop area** previews a PNG of the rectangle, even across custom and preset components. Use **Pick element** for top-level custom views.
+While annotating, content controls are inactive. Use **Tab** to focus a target and **Enter** or **Space** to pick it. On a table’s row selectors, **Up** and **Down** annotate adjacent rows without changing the active record.
 
-Pick again to replace the selection, use **Clear selection** to remove it or press **Esc** to resume browsing with the draft intact. Review the preview before sending or copying. Both include a temporary reference. An agent connected to the same runner can use `read_workbench_selection` to retrieve the selected context or original PNG. References expire after ten minutes or on runner restart.
+Each selection opens a preview with room for an optional note. Click or drag again while annotating to replace the selection. **Clear selection** keeps the note. **Esc** or **Exit annotation** restores browsing with the draft intact. A failed crop keeps the previous selection. An annotated record retains its original filters even if you change them later.
+
+Review the draft, then choose how to hand it over. You can submit text alone, a selection alone or both.
+
+- **Copy question** keeps the draft. Paste the message into your chosen chat. If clipboard access is blocked, copy the highlighted message manually. This is the only option when the destination is missing or the collaboration link has expired.
+- **Send to Codex** invokes `codex queue`. Check the last six characters of the conversation ID first. Acceptance clears the draft and means the command succeeded. Verify receipt and a reply in the original conversation. Failed or uncertain sends keep the draft. Check that conversation before retrying or copying. The runner never retries automatically.
+
+If you included a selection, the message contains a temporary reference. An agent connected to the same runner can use `read_workbench_selection` to retrieve the selected context or original PNG. References expire after ten minutes or on runner restart.
 
 ## Local settings
 
@@ -329,13 +344,22 @@ Pick again to replace the selection, use **Clear selection** to remove it or pre
 
 `npm test` checks preview, saving, filtering, interactive reads, error recovery, shared selection, copying excerpts and questions, action validation and reopening after a restart. It uses local MCP sources and jsdom. The call tests simulate separate confirmations, cancellation, a rejected comment, a lost receipt and a failed read without writing to GitHub. A temporary test executable records Codex command arguments. To verify receipt, open the same workbench from two Codex conversations. After each turn ends, send different questions from the two browser pages and check each reply in the original conversation.
 
-In a local Cursor workspace, ask the Agent to build a table, then add a custom view using `get_workbench_design`. Open the standalone URL, select a row from each view and filter it out. Check that both selections clear. Repeat with a full custom view. For a text action, cancel the review and verify no change.
-
 Run `node --test test/openai-docs.live.js` to check the fixed table, search preset and custom search against the public OpenAI Docs MCP with jsdom and a simulated clipboard.
 
-In a local Cursor workspace, ask the Agent to preview, save and reopen `searchPreset`, `buildPreset` and `issuePreset`. Check each standalone page at wide and narrow widths. In `searchPreset` switch keywords, open a result and quote a passage. Copy the question into a chat connected to the same runner. Ask the Agent to read the reference with `read_workbench_selection` and compare the text, title, URL and submitted query. Also try pointing to a component, cropping a region and adding a note. Change only the layout, save and search again at the same address.
+### Read-only browser checks
 
-For the [custom component check](#add-a-custom-component-to-a-saved-layout), use the Cursor prompt above. Compare the saved IDs, queries, filters, row keys and calls before and after. In Chrome, check both original URLs at wide and narrow widths. Pick a bar without changing the filter, quote preview text and crop across the chart and list. Copy the references and verify each with `read_workbench_selection`.
+Use a local Cursor workspace and open the standalone pages in Chrome at wide and narrow widths. Use a test source for authorization checks. The [public Docs example](#try-a-read-only-workbench) needs no credentials or writes.
+
+1. Check the empty homepage on a fresh runner. On the test source’s connection page, verify the source, method, account when shown, read-only tools and separate query and write choices. Check the recovery message after denied access.
+2. Ask the Agent to use `get_workbench_design` to preview, save and reopen `searchPreset` and `searchExample`. Follow the title bar’s home link and reopen each by title. Check that searching and opening a chapter leave the draft closed. Type a question, collapse it and reopen it.
+3. In the preset, quote a passage. In **Annotate**, click another result without switching chapters, then drag to capture a few lines. Before replacing each selection, copy the message into a chat on the same runner and call `read_workbench_selection`. Compare the excerpt, title, URL and submitted query with the original, the clicked result with the list and the PNG with the preview. Press **Esc** and check the draft. Change only the preset layout, save and search again at the same address.
+4. Add a custom view to a table. Select a row from each view and filter it out. Check that both selections clear. Repeat without the table. Verify that a crop touching a top-level custom view keeps the draft and explains how to pick the view instead.
+
+### Optional GitHub checks
+
+In Cursor, preview, save and reopen `buildPreset` and `issuePreset`. Check each standalone page at wide and narrow widths. For a text action, cancel the review and verify no change.
+
+For the [custom component check](#add-a-custom-component-to-a-saved-layout), use the Cursor prompt above. Compare the saved IDs, queries, filters, row keys and calls before and after. In Chrome, check both original URLs at wide and narrow widths. In **Annotate**, pick a bar without changing the filter and crop across the chart and list. Exit annotation before quoting preview text. Copy the references and verify each with `read_workbench_selection`.
 
 Use an authorized private test repository. Limit this check to two issues and no comments.
 

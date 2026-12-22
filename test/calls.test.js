@@ -281,11 +281,13 @@ test('a standalone form submits only reviewed arguments and uses the receipt wit
   assert.equal(preview.isError, undefined, preview.content[0].text);
   const { document, custom } = await openPage(t, client, booking);
   const dialog = document.querySelector('dialog');
+  document.querySelector('#ask-agent').click();
   document.querySelector('#question').value = '补货时间？';
   custom.querySelector('textarea').value = '明天取';
   custom.querySelector('button').click();
   await t.waitFor(() => assert.ok(dialog.open));
-  assert.match(dialog.textContent, /store.*reserve/s);
+  const description = document.getElementById(dialog.getAttribute('aria-describedby'));
+  assert.match(description?.textContent ?? '', /store.*reserve/s);
   assert.deepEqual(Array.from(dialog.querySelectorAll('dt, dd'), field => field.textContent),
     ['location', '"A"', 'item', '12', 'gift', 'false', 'notes', '["明天取"]']);
   assert.deepEqual(requests, []);

@@ -55,7 +55,10 @@ test('an agent resumes the same draft after the user connects a protected source
   const connected = await submit(form, { type: 'bearer', credential: token });
   assert.equal(connected.status, 200);
   const confirmation = await connected.text();
-  assert.match(confirmation, /返回.*搭台/);
+  const { document } = new JSDOM(confirmation).window;
+  assert.match(document.querySelector('[role=status]')?.textContent ?? '', /已连接.*返回.*搭台/);
+  assert.match(document.body.textContent, /只读.*list_builds/s);
+  assert.equal(document.querySelector('[type=checkbox]'), null);
   assert.ok(!confirmation.includes(token));
   const listing = await call(client, 'list_source_tools');
   assert.ok(!JSON.stringify(listing).includes(token));
@@ -87,7 +90,9 @@ test('an API key survives restart and a saved action writes only after local per
   const rejected = await submit(keyForm, { type: 'api-key', header: apiKey.header, credential: 'rejected-key' });
   assert.equal(rejected.status, 502);
   const failure = await rejected.text();
-  assert.match(failure, /401/);
+  const feedback = new JSDOM(failure).window.document.querySelector('[role=alert]').textContent;
+  assert.match(feedback, /凭据.*HTTP 401.*检查.*重试/);
+  assert.doesNotMatch(feedback, /Authorization rejected|https?:\/\//);
   assert.doesNotMatch(failure, /rejected-key/);
   assert.match(failure, /name="credential"/);
   assert.equal((await call(first.client, 'request_source_connection', { source })).structuredContent.status, 'connection_required');
@@ -133,6 +138,8 @@ test('an API key survives restart and a saved action writes only after local per
   assert.equal((await call(first.client, 'request_source_connection', { source })).structuredContent.source, source);
   const failedReplacement = await submit(keyForm, { type: 'api-key', header: apiKey.header, credential: 'wrong-replacement' });
   assert.equal(failedReplacement.status, 502);
+  const replacementPage = new JSDOM(await failedReplacement.text()).window.document;
+  assert.match(replacementPage.querySelector('[role=alert]').textContent, /HTTP 401.*未更改原连接/);
   assert.equal((await call(first.client, 'request_source_connection', { source })).structuredContent.status, 'ready');
   const port = first.server.address().port;
   await first.client.close();
@@ -154,10 +161,31 @@ test('an API key survives restart and a saved action writes only after local per
   assert.deepEqual(writes, [{ id: 42 }]);
 });
 
+test('a denied source explains recovery on its connection page and keeps the reconnect URL for the agent', async t => {
+  let denied = false;
+  const url = await startSource(t, mcp => {
+    mcp.registerTool('list_builds', { annotations: { readOnlyHint: true } }, () => ({ content: [] }));
+  }, { rejectCall: () => denied ? 403 : undefined });
+  const { client } = await startRunner(t);
+  const { source, connectionUrl } = (await call(client, 'request_source_connection', { url })).structuredContent;
+  const form = (await openPage(connectionUrl)).querySelector('form:has([name=credential])');
+  assert.equal((await submit(form, { type: 'bearer', credential: 'fixture-token' })).status, 200);
+  denied = true;
+
+  const page = await openPage(connectionUrl);
+  const feedback = page.querySelector('[role=alert]').textContent;
+  assert.match(feedback, /拒绝访问.*HTTP 403.*权限.*重试/);
+  assert.doesNotMatch(feedback, /Authorization rejected|https?:\/\//);
+  const current = (await call(client, 'request_source_connection', { source })).structuredContent;
+  assert.equal(current.status, 'connection_required');
+  assert.match(current.error, /Authorization rejected \(HTTP 403\)/);
+  assert.ok(current.error.includes(connectionUrl));
+});
+
 test('the connection page can grant read access to a verified tool without an annotation', async t => {
   const token = 'fixture-read-token';
   const sourceUrl = await startSource(t, mcp => {
-    mcp.registerTool('search_builds', {}, () => ({
+    mcp.registerTool('search_builds', { title: '查询构建' }, () => ({
       content: [{ type: 'text', text: '[{"id":42}]' }],
     }));
     mcp.registerTool('create_build', { annotations: { readOnlyHint: false } }, () => ({ content: [] }));
@@ -171,9 +199,22 @@ test('the connection page can grant read access to a verified tool without an an
   const page = await openPage(connectionUrl);
   const permissions = page.querySelector('form:has([name=read])');
   assert.deepEqual([...permissions.querySelectorAll('[name=read]')].map(input => input.value), ['search_builds']);
+  assert.match(permissions.querySelector('[name=read]').labels[0].textContent, /查询构建.*search_builds/);
+  assert.match(permissions.textContent, /同一工具只能选择一种权限/);
   assert.equal((await submit(permissions, { operation: 'permissions', read: 'create_build' })).status, 502);
-  assert.equal((await submit(permissions, { operation: 'permissions', read: 'search_builds', write: 'search_builds' })).status, 502);
-  assert.equal((await submit(permissions, { operation: 'permissions', read: 'search_builds' })).status, 200);
+  const conflict = await submit(permissions, { operation: 'permissions', read: 'search_builds', write: 'search_builds' });
+  assert.equal(conflict.status, 502);
+  const failure = new JSDOM(await conflict.text(), { url: connectionUrl }).window.document;
+  assert.match(failure.querySelector('[role=alert]').textContent, /同一工具只能选择一种权限/);
+  const retry = [...failure.links].find(link => link.href === connectionUrl);
+  assert.ok(retry, 'Users can return to their existing permissions without replacing credentials');
+  const recovered = await openPage(retry.href);
+  const saved = await submit(recovered.querySelector('form:has([name=read])'), { operation: 'permissions', read: 'search_builds' });
+  assert.equal(saved.status, 200);
+  const { document } = new JSDOM(await saved.text()).window;
+  assert.match(document.querySelector('[role=status]').textContent, /已保存工具权限/);
+  assert.equal(document.querySelector('[name=read]').checked, true);
+  assert.equal(document.querySelector('[name=write]:checked'), null);
   assert.deepEqual((await preview()).structuredContent.value, [{ id: 42 }]);
   const { tools } = (await call(client, 'request_source_connection', { source })).structuredContent;
   assert.deepEqual(tools.map(({ name, readable, writable }) => ({ name, readable, writable })), [
@@ -189,7 +230,7 @@ test('a saved workbench links to its manual connection when discovery or a call 
   let writes = 0;
   const sourceUrl = await startSource(t, (mcp, dropReply) => {
     mcp.registerTool('list_builds', { annotations: { readOnlyHint: true } }, () => ({
-      content: [{ type: 'text', text: '[{"id":42}]' }],
+      content: [{ type: 'text', text: '[{"id":42,"branch":"main"}]' }],
     }));
     mcp.registerTool('mark_reviewed', {}, () => {
       writes++;
@@ -212,12 +253,26 @@ test('a saved workbench links to its manual connection when discovery or a call 
   const saved = await call(client, 'save_workbench', { workbench: {
     id: 'reconnect-builds', title: 'Build review', query: { source, tool: 'list_builds' }, rowKey: '/id',
     columns: [{ label: 'Build', path: '/id' }],
+    filters: [{ id: 'branch', label: 'Branch', path: '/branch' }],
     actions: [{ id: 'review', label: 'Mark reviewed', source, tool: 'mark_reviewed', rowArgs: {}, resultUrlPath: '/url' }],
   } });
   assert.equal(saved.isError, undefined, saved.content[0].text);
   const { url } = saved.structuredContent;
-  const [action] = actionTargets(await (await fetch(url)).text(), url);
+  const { document } = await openWorkbenchPage(t, url);
+  document.querySelector('#ask-agent').click();
+  document.querySelector('#question').value = 'Which build?';
+  rejectedMethod = 'list_builds';
+  document.querySelector('select').value = 'main';
+  document.querySelector('.filters button').click();
+  await t.waitFor(() => assert.equal(document.querySelector('[role=alert] a')?.href, connectionUrl));
+  assert.equal(document.querySelector('#question').value, 'Which build?');
+  assert.equal(document.location.search, '');
+  assert.equal(document.querySelector('.filters button').disabled, false);
 
+  rejectedMethod = undefined;
+  document.querySelector('.filters button').click();
+  await t.waitFor(() => assert.equal(document.location.search, '?branch=main'));
+  const action = document.querySelector('tbody form').action;
   for (const method of ['tools/list', 'list_builds', 'mark_reviewed']) {
     rejectedMethod = method;
     const response = method === 'mark_reviewed' ? await postAction(action, url) : await fetch(url);

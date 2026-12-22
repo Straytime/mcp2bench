@@ -4,20 +4,22 @@ import { announce } from './notice.js';
 function bounds(content, start, end) {
   const box = content.getBoundingClientRect();
   const composer = document.querySelector('#ask').getBoundingClientRect();
+  const controls = document.querySelector('#annotation-controls').getBoundingClientRect();
   const x = Math.ceil(Math.max(0, box.left, Math.min(start.clientX, end.clientX)));
-  const y = Math.ceil(Math.max(0, box.top, Math.min(start.clientY, end.clientY)));
+  const y = Math.ceil(Math.max(0, box.top, controls.bottom, Math.min(start.clientY, end.clientY)));
   const right = Math.floor(Math.min(innerWidth, box.right, Math.max(start.clientX, end.clientX)));
   const bottom = Math.floor(Math.min(innerHeight, box.bottom, composer.top || innerHeight, Math.max(start.clientY, end.clientY)));
   return { x, y, width: right - x, height: bottom - y };
 }
 
-export function mountCrop(content, hint, select, onChange) {
+export function mountCrop(content, hint, point, select, onChange) {
   const outline = document.querySelector('#drag-outline');
   let drag;
 
   function stop() {
     drag = null;
     outline.hidden = true;
+    content.removeAttribute('data-cropping');
     onChange();
   }
 
@@ -33,10 +35,14 @@ export function mountCrop(content, hint, select, onChange) {
     return drag && event.pointerId === drag.pointerId && !drag.capturing;
   }
 
+  function isTap(event) {
+    return Math.hypot(event.clientX - drag.clientX, event.clientY - drag.clientY) < 4;
+  }
+
   content.addEventListener('pointermove', event => {
     if (!moving(event)) return;
     const { x, y, width, height } = bounds(content, drag, event);
-    outline.hidden = width <= 0 || height <= 0;
+    outline.hidden = isTap(event) || width <= 0 || height <= 0;
     Object.assign(outline.style, {
       left: `${x}px`, top: `${y}px`, width: `${width}px`, height: `${height}px`,
     });
@@ -46,6 +52,12 @@ export function mountCrop(content, hint, select, onChange) {
   });
   content.addEventListener('pointerup', async event => {
     if (!moving(event)) return;
+    if (isTap(event)) {
+      // The captured release targets the container. Inspect the original element.
+      const press = drag;
+      stop();
+      return point(press);
+    }
     const { x, y, width, height } = bounds(content, drag, event);
     if (width <= 0 || height <= 0) return stop();
 
@@ -55,7 +67,7 @@ export function mountCrop(content, hint, select, onChange) {
       x < box.right && x + width > box.left && y < box.bottom && y + height > box.top;
     const custom = content.querySelector('#custom')?.getBoundingClientRect();
     if (custom && intersects(custom)) {
-      announce(hint, '自定义视图无法截图，原稿已保留。请用「点选元素」标注整个视图。', 'alert');
+      announce(hint, '自定义视图无法截图，原稿已保留。请点选整个视图。', 'alert');
       return stop();
     }
 
@@ -67,11 +79,12 @@ export function mountCrop(content, hint, select, onChange) {
     const current = drag;
     current.capturing = true;
     outline.hidden = true;
-    announce(hint, '正在生成预览…');
+    content.setAttribute('data-cropping', '');
     try {
       const capture = await snapdom(content, {
-        clip,
-        exclude: 'iframe', embedFonts: false, backgroundColor: '#f6f8f7', dpr: 1, outerShadows: false,
+        clip, exclude: 'iframe, .row-picker, #annotate-quote',
+        backgroundColor: getComputedStyle(content).getPropertyValue('--surface').trim(),
+        embedFonts: false, dpr: 1, outerShadows: false,
       });
       const canvas = await capture.toCanvas();
       for (const { frame, left, top } of layers) {
@@ -83,7 +96,6 @@ export function mountCrop(content, hint, select, onChange) {
       if (drag !== current) return;
       const png = canvas.toDataURL('image/png').split(',')[1];
       select({ png }, `框选区域 · ${width} × ${height}`);
-      announce(hint, '拖动可重新框选，按 Esc 退出标注。');
     } catch {
       if (drag === current) announce(hint, '无法生成预览，原稿已保留。请重新框选。', 'alert');
     } finally {

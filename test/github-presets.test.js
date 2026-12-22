@@ -292,7 +292,7 @@ test('a filtered failed build targets a different repository and its receipt ret
   await t.waitFor(() => assert.match(find('.bench-split').textContent, /远端标题/));
   assert.equal(requests.at(-1).arguments.issue_number, 42);
 
-  document.querySelector('#annotate-element').click();
+  document.querySelector('#annotate').click();
   for (const [element, expected] of [
     [find('.bench-text'), source],
     [find('[data-component=detail]:last-child dd'), '远端标题'],
@@ -362,7 +362,7 @@ test('a pointed build keeps the date filter after the user clears it', async t =
   const list = find('.bench-list');
   day('2026-05-04').click();
   await t.waitFor(() => assert.equal(list.children.length, 2));
-  document.querySelector('#annotate-element').click();
+  document.querySelector('#annotate').click();
   list.querySelector('button').click();
   document.querySelector('#cancel-annotation').click();
   day('2026-05-04').click();

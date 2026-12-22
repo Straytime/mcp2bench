@@ -11,34 +11,29 @@ export const callExample = {
       args: { ...repository, method: 'get' }, inputArgs: ['issue_number'] },
   ],
   custom: {
-    html: `<main>
-  <fieldset>
-    <h2>填写内容</h2>
-    <label>标题<input id="title" required placeholder="简述问题"></label>
+    html: `<main class="bench-grid">
+  <fieldset class="bench-form" aria-labelledby="draft">
+    <h2 id="draft">填写内容</h2>
+    <label>标题（必填）<input id="title" required placeholder="简述问题"></label>
     <label>正文<textarea id="body" rows="4" placeholder="补充背景或复现步骤"></textarea></label>
     <label>评论（可选）<textarea id="comment" rows="2" placeholder="创建成功后单独确认"></textarea></label>
-    <button class="primary">核对并创建</button>
-    <button id="reset">清空草稿</button>
-    <p role="status">草稿仅保留在当前页。每次写入前都需要确认。</p>
+    <div class="bench-row">
+      <button class="primary">核对并创建</button>
+      <button id="reset">清空草稿</button>
+    </div>
+    <div role="status">草稿仅保留在当前页。每次写入前都需要确认。</div>
     <div role="alert"></div>
   </fieldset>
   <article>
     <h2 id="heading">草稿预览</h2>
     <strong id="subject"></strong>
-    <p id="description"></p>
-    <p id="note"></p>
+    <p class="bench-text" id="description"></p>
+    <p class="bench-text" id="note"></p>
     <div class="muted" id="url"></div>
   </article>
 </main>`,
-    css: `main { display: grid; grid-template-columns: 1fr 1fr; gap: calc(2 * var(--space)); }
-fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
-label { display: grid; gap: var(--space); margin-bottom: calc(2 * var(--space)); }
-input, textarea { width: 100%; min-width: 0; }
-textarea { resize: vertical; }
-article { min-width: 0; padding: 1rem; border: 1px solid var(--line); border-radius: var(--radius); }
-article p { white-space: pre-wrap; }
-#note:not(:empty) { padding-top: 1rem; border-top: 1px solid var(--line); }
-@media (max-width: 42rem) { main { grid-template-columns: 1fr; } }`,
+    css: `#draft { margin: 0; }
+#note:not(:empty) { padding-top: 1rem; border-top: 1px solid var(--line); }`,
     js: String.raw`const find = selector => document.querySelector(selector);
 const fields = find('fieldset');
 const title = find('#title');
