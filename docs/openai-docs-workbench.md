@@ -14,22 +14,28 @@
 
 在 Cursor 本地工作区或 Codex 中发一句需求。
 
-> 用 MCP2bench 搭一张 OpenAI 文档查阅台，让我反复搜索，点开结果在原页读章节，再选中一段原文交给 Agent。请先试读真实数据，用 `get_workbench_design` 的 `searchPreset` 预览并保存，给我网页地址。
+> 用 MCP2bench 搭一张 OpenAI 文档查阅台，让我反复搜索，点开结果在原页读章节，再选中一段原文交给 Agent。请先试读真实数据，用 `get_workbench_design` 的 `searchPreset` 预览、保存并重开，给我网页地址。
 
 ### 搭台时检查
 
 1. 用 `list_source_tools` 确认 `openai-docs` 中的 `search_openai_docs` 和 `fetch_openai_doc` 都可只读调用。用 `preview_source_tool` 试读 `search_openai_docs`，传入 `{"query":"MCP Streamable HTTP","limit":5}`。
 2. 从 `hits` 选一条有 `anchor` 的记录。用实际的 `url` 和单独的 `anchor` 试读 `fetch_openai_doc`。只给带 `#` 的链接仍可能返回整页。示例对没有锚点的记录传空字符串，显示整页。正文按原文显示，保留 Markdown。
-3. 调用 `get_workbench_design({"section":"searchPreset"})`。取出返回的 `searchPreset` 作为 `workbench`，依次调用 `preview_workbench_draft` 和 `save_workbench`。预览时记录为空，网页等待用户提交关键词。保存后打开返回的网页。
+3. 调用 `get_workbench_design({"section":"searchPreset"})`。取出返回的 `searchPreset` 作为 `workbench`，依次调用 `preview_workbench_draft` 和 `save_workbench`。预览时记录为空，网页等待用户提交关键词。用 `open_workbench` 重开 `openai-docs`，核对保存和重开返回的 `url` 一致。
 
-### 在独立浏览器核对
+### 在 Chrome 宽窄窗口核对
 
-1. 输入 `MCP Streamable HTTP`，提交后核对标题、章节和来源。点开带锚点的条目，核对正文与刚才的试读一致。换点另一条，确认列表保留，旧正文消失，标题和链接与新条目一致。
-2. 先编辑搜索框但不提交。鼠标拖选一段正文，点击「摘录选中文字」。核对提问区的摘录和来源。补充问题，换选一段或清除后重新引用。换搜 `Structured Outputs` 并打开另一条结果，确认新正文与新来源一致，提问草稿里的摘录仍带原来的搜索词。
-3. 点击「复制问题」，在十分钟内粘贴到接入同一运行器的对话，请 Agent 调用 `read_workbench_selection`，逐字核对摘录和标题、链接、搜索词。若使用 Codex 协作链接，也可以核对目标对话后直接发送，在原对话确认收件和回复。
-4. 用「点选元素」选中当前原文，核对所选记录和实际显示的正文。按 Esc 回到阅读。再用「框选区域」截取局部并加附注，核对截图范围。在窄窗口测试列表和正文能否上下排列、搜索框是否可用。
-5. 请 Agent 用 `get_workbench` 读取 `openai-docs`，只把 `preset.children[1].type` 从 `split` 改为 `stack`。用原 ID 预览并保存，调用 `open_workbench` 核对原网址。即使在宽窗口，列表与正文也应改为上下排列。
-6. 重开原网址，确认搜索框为空，仍能查询。试搜一串无匹配的字符，检查无结果提示。可临时在浏览器开发者工具切换离线状态，确认失败时没有旧正文，恢复联网后点击搜索或原条目重试。
+1. 打开工作台，从标题栏左侧返回首页，按标题重开。右侧应有「标注」和「问 Agent」。搜索 `MCP Streamable HTTP`，点开带锚点的条目，对照试读结果核对标题、链接和正文。换一条结果，正文应随之更新，提问框保持收起。窄窗口下列表和正文上下排列，搜索框仍可用。
+2. 点击「问 Agent」，直接输入问题。再点一次收起，换一条结果后重新展开，核对问题还在。点击「复制问题」，将消息粘贴到目标对话，核对工作台 ID 和问题原文。
+3. 先编辑搜索框但不提交。选中一段正文，点击「摘录选中文字」。换搜 `Structured Outputs` 并打开新结果，确认草稿仍保留原摘录及来源。
+4. 点击「标注」，单击另一条结果，确认预览换成该条记录，正在阅读的正文不变。保持标注模式，拖动框住正文中的几行，松开后应只预览框内画面。按 Esc 恢复阅读，截图和文字仍在。点击「清除选区」只移除截图。
+
+摘录、点选、框选每次完成后，**换选或清除前**点击「复制问题」，粘贴到接入同一运行器的对话。请 Agent 在十分钟内调用 `read_workbench_selection`，分别核对原文、标题、链接和当时提交的搜索词，点选记录的内容，以及 PNG 的尺寸和画面与预览是否一致。可删掉问题文字，单独复制选区。使用 Codex 协作链接时，另见[发送与收件核对](../README.zh-CN.md#向-agent-提问)。
+
+### 改布局和试用整页自定义视图
+
+1. 请 Agent 用 `get_workbench` 读取 `openai-docs`，只把 `preset.children[1].type` 从 `split` 改为 `stack`。用原 ID 预览并保存，调用 `open_workbench` 核对原网址。即使在宽窗口，列表与正文也应改为上下排列。
+2. 重开原网址，确认搜索框为空，仍能查询。试搜一串无匹配的字符，检查无结果提示。可临时在浏览器开发者工具切换离线状态，确认失败时没有旧正文，恢复联网后点击搜索或原条目重试。
+3. 让 Agent 从 `get_workbench_design` 读取 `design` 和 `searchExample`，用后者预览、保存并重开 `openai-docs-search`。确认整页自定义视图保留公共标题栏。搜到正文后用「引用选中段落」摘录并读回。进入「标注」，尝试在视图内框选，应提示改用点选并保留原稿。单击选取整个视图，退出标注后再操作搜索框。
 
 ## 固定查询表格
 
@@ -39,7 +45,7 @@
 
 `list_source_tools` 会列出只读工具 `search_openai_docs`。用 `preview_source_tool` 试读，传入 `{"query":"MCP Streamable HTTP","limit":3}`。结果数组在 `/hits`，标题、章节、链接分别取 `/hierarchy/lvl1`、`/hierarchy/lvl2`、`/url`。部分结果没有章节。
 
-草稿预览通过后，如果宿主提示确认，允许这次保存。打开 `save_workbench` 返回的网址，核对表格里的标题和链接是否与查询结果一致。运行器在线时，可以结束对话后从同一地址继续查阅。
+草稿预览通过后，如果宿主提示确认，允许这次保存。打开 `save_workbench` 返回的网址，核对表格里的标题和链接是否与查询结果一致。进入「标注」，按 Tab 移到链接，按 Enter 选取，确认没有跳转。再点「整行」替换选区，按 Esc 恢复浏览。运行器在线时，可以结束对话后从同一地址继续查阅。
 
 ## 自动回归
 
