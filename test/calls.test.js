@@ -285,7 +285,8 @@ test('a standalone form submits only reviewed arguments and uses the receipt wit
   custom.querySelector('textarea').value = '明天取';
   custom.querySelector('button').click();
   await t.waitFor(() => assert.ok(dialog.open));
-  assert.match(dialog.textContent, /store.*reserve/s);
+  const description = document.getElementById(dialog.getAttribute('aria-describedby'));
+  assert.match(description?.textContent ?? '', /store.*reserve/s);
   assert.deepEqual(Array.from(dialog.querySelectorAll('dt, dd'), field => field.textContent),
     ['location', '"A"', 'item', '12', 'gift', 'false', 'notes', '["明天取"]']);
   assert.deepEqual(requests, []);

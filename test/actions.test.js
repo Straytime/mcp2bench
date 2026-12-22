@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { CallToolRequestSchema, ErrorCode } from '@modelcontextprotocol/sdk/types.js';
+import { JSDOM } from 'jsdom';
 import { z } from 'zod';
 import { actionTargets, call, postAction, startRunner, startSource, writeSavedFixture } from './helpers.js';
 
@@ -498,8 +499,9 @@ test('losing the reply after dispatch asks the user to verify before repeating t
   const response = await postAction(target, saved.url);
   assert.equal(response.status, 502);
   const html = await response.text();
-  assert.match(html, /未收到工具回执.*操作结果不确定.*到源系统核对.*再决定是否重试/);
-  assert.match(html, /href="\/workbenches\/failed-builds">返回失败构建/);
+  const { document } = new JSDOM(html, { url: saved.url }).window;
+  assert.match(document.querySelector('[role=alert]')?.textContent ?? '', /未收到工具回执.*操作结果不确定.*到源系统核对.*再决定是否重试/);
+  assert.equal([...document.links].find(link => link.textContent === '返回失败构建')?.href, saved.url);
   assert.equal(writes.length, 1);
 });
 

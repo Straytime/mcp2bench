@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { JSDOM } from 'jsdom';
 import { z } from 'zod';
 import { call, startRunner, startSource, stop } from './helpers.js';
 
@@ -9,7 +10,8 @@ test('a blank runner has no configured sources or saved workbenches', async t =>
   assert.deepEqual((await call(client, 'list_workbenches')).structuredContent, { workbenches: [] });
   const home = await fetch(url);
   assert.equal(home.status, 200);
-  assert.match(await home.text(), /还没有工作台/);
+  const { document } = new JSDOM(await home.text()).window;
+  assert.match(document.body.textContent, /还没有工作台.*宿主 Agent.*搭建/);
 });
 
 test('an authorized source exposes actual parameters and permits only read tools in preview', async t => {
@@ -126,16 +128,20 @@ test('a saved table opens directly in a browser and fetches current build data',
   let branch = 'release';
   const sourceUrl = await startSource(t, mcp => listBuilds(mcp, () => buildData(branch)));
   const { client, url } = await startRunner(t, { sources: { ci: { url: sourceUrl } } });
-  const saved = await call(client, 'save_workbench', { workbench: buildWorkbench });
+  const title = '失败构建 <release> & ' + 'long-branch-'.repeat(8);
+  const saved = await call(client, 'save_workbench', { workbench: { ...buildWorkbench, title } });
   assert.deepEqual(saved.structuredContent, {
-    id: 'failed-builds', title: '失败构建', url: url + '/workbenches/failed-builds',
+    id: 'failed-builds', title, url: url + '/workbenches/failed-builds',
   });
   await client.close();
 
   const home = await fetch(url);
-  assert.match(await home.text(), /href="\/workbenches\/failed-builds"/);
+  const { document } = new JSDOM(await home.text(), { url }).window;
+  assert.equal(document.querySelector('h1').textContent, '我的工作台');
+  const link = [...document.links].find(link => link.textContent === title);
+  assert.equal(link?.href, saved.structuredContent.url);
   branch = '<release/current>';
-  const page = await fetch(saved.structuredContent.url);
+  const page = await fetch(link.href);
   assert.equal(page.status, 200);
   const html = await page.text();
   assert.match(html, /owner\/project/);

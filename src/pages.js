@@ -4,6 +4,10 @@ import { css } from './design.js';
 import { canAllowRead, canAllowWrite, canEditEndpoint, sourceConnectionPath } from './source-connections.js';
 
 const escapedCharacters = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+const brandMark = `<svg class="brand-mark" viewBox="0 0 44 44" fill="currentColor" aria-hidden="true">
+  <path d="M3 22V9a6 6 0 0 1 6-6h13v5H10a2 2 0 0 0-2 2v12zM41 22v13a6 6 0 0 1-6 6H22v-5h12a2 2 0 0 0 2-2V22z"/>
+  <circle cx="14" cy="30" r="6.2"/><circle cx="30" cy="14" r="6.2"/><path d="M12 28 28 12l4 4-16 16z"/>
+</svg>`;
 
 export function escapeHtml(value) {
   return String(value).replace(/[&<>"']/g, character => escapedCharacters[character]);
@@ -11,9 +15,10 @@ export function escapeHtml(value) {
 
 export function homePage(workbenches) {
   const body = workbenches.length
-    ? `<ul>${workbenches.map(({ id, title }) => `<li><a href="/workbenches/${escapeHtml(id)}">${escapeHtml(title)}</a></li>`).join('')}</ul>`
-    : '<p>还没有工作台。可以在 Codex 中提出需求来创建一张。</p>';
-  return page('MCP2bench', body);
+    ? `<ul class="workbench-list">${workbenches.map(({ id, title }) =>
+        `<li><a href="/workbenches/${escapeHtml(id)}">${escapeHtml(title)}</a></li>`).join('')}</ul>`
+    : '<p>还没有工作台。告诉宿主 Agent 你想查看哪些数据、执行哪些操作，让它帮你搭建第一张工作台。</p>';
+  return page('我的工作台', body);
 }
 
 let standalone, componentScript;
@@ -56,9 +61,9 @@ export async function workbenchPage({ id, title, query, queries, rowKey, columns
   const error = interactive ? '<p id="action-error" role="alert" hidden></p>' : '';
   const views = interactive ? `
     ${preset ? '<div id="preset"></div>' : `<div class="views">${table}<section id="custom"></section></div>`}
-    <dialog aria-labelledby="review-title">
+    <dialog aria-labelledby="review-title" aria-describedby="review-source">
       <h2 id="review-title"></h2>
-      <p class="muted"></p><dl></dl>
+      <p class="muted" id="review-source"></p><dl></dl>
       <form method="post">
         <input type="hidden" name="request">
         <button type="button" autofocus>取消</button>
@@ -66,7 +71,8 @@ export async function workbenchPage({ id, title, query, queries, rowKey, columns
       </form>
     </dialog>` : table;
   const script = await (standalone ??= browserScript('./standalone.js'));
-  return page(title, `${error}<div id="workbench-content">${form}${views}</div>
+  return page(title, `<nav><a href="/">MCP2bench</a></nav><h1>${escapeHtml(title)}</h1>
+    ${error}<div id="workbench-content">${form}${views}</div>
     <div id="drag-outline" hidden></div>
     <form id="ask">
       <div class="ask-heading">
@@ -96,7 +102,7 @@ export async function workbenchPage({ id, title, query, queries, rowKey, columns
       <textarea id="manual-copy" aria-label="手动复制的完整问题" rows="3" readonly hidden></textarea>
     </form>
     <script type="application/json" id="view-data">${JSON.stringify(data).replaceAll('<', '\\u003c')}</script>
-    ${script}`, true);
+    ${script}`, 'workbench');
 }
 
 function filterForm(controls, custom, handoff) {
@@ -149,7 +155,11 @@ export function actionPage(workbench, action, result) {
       content = `<p>操作失败。请到源系统核对后再试。</p><p>${escapeHtml(result.message)}</p>`;
       break;
   }
-  return page(action.label, `${content}${reconnectLink(result.reconnectUrl)}<p><a href="/workbenches/${workbench.id}">返回${escapeHtml(workbench.title)}</a></p>`, true);
+  const role = ['success', 'feedback'].includes(result.status) ? 'status' : 'alert';
+  return page(action.label, `
+    <div class="result" role="${role}">${content}</div>
+    ${reconnectLink(result.reconnectUrl)}
+    <p class="back"><a href="/workbenches/${workbench.id}">返回${escapeHtml(workbench.title)}</a></p>`, true);
 }
 
 function reconnectLink(url) {
@@ -157,76 +167,90 @@ function reconnectLink(url) {
 }
 
 export function messagePage(title, message, reconnectUrl) {
-  return page(title, `<p>${escapeHtml(message)}</p>${reconnectLink(reconnectUrl)}`, true);
+  return page(title, `<p role="alert">${escapeHtml(message)}</p>${reconnectLink(reconnectUrl)}`, true);
 }
 
 const connectionMethods = { cursor: 'Cursor 账号', oauth: 'OAuth', bearer: 'Bearer 令牌', 'api-key': 'API Key' };
 
 export function sourceConnectionPage(source, { tools, error, permissionsSaved, authorizationUrl, oauthNotice, cursorLoginUrl, cursorLoginError } = {}) {
-  const status = tools ? '<p>已连接。返回原来的搭台对话，告诉 Agent 已完成连接。</p>' : '';
+  const status = tools ? `<p role="status"><strong>已连接。${permissionsSaved ? '已保存工具权限。' : ''}</strong>返回原来的搭台对话，告诉 Agent 已完成连接。</p>` : '';
   const feedback = error || cursorLoginError ? `<p role="alert">${escapeHtml(cursorLoginError ?? error)}</p>` : '';
   const action = escapeHtml(sourceConnectionPath(source.source));
-  const connector = source.cursorConnector ? `<p>Cursor 连接器 <strong>${escapeHtml(source.cursorConnector)}</strong></p>` : '';
+  const connector = source.cursorConnector ? `<dt>Cursor 连接器</dt><dd>${escapeHtml(source.cursorConnector)}</dd>` : '';
   const { credential } = source;
   const account = credential?.type === 'cursor' ? credential.account : null;
-  const method = credential ? `<p>当前连接方式 <strong>${connectionMethods[credential.type]}</strong></p>` : '';
-  const identity = account ? `<p>Cursor 账号 <strong>${escapeHtml(String(account.email ?? account.id))}</strong></p>` : '';
+  const method = credential ? `<dt>当前连接方式</dt><dd>${connectionMethods[credential.type]}</dd>` : '';
+  const identity = account ? `<dt>Cursor 账号</dt><dd>${escapeHtml(account.email ?? account.id)}</dd>` : '';
+  const address = source.url && !canEditEndpoint(source) ? `<dt>MCP 地址</dt><dd>${escapeHtml(source.url)}</dd>` : '';
   const endpoint = canEditEndpoint(source) ? `<form method="post" action="${action}">
-    <p><label>直连 MCP 地址 <input name="url" type="url" value="${escapeHtml(source.url ?? '')}" required></label></p>
+    <label>直连 MCP 地址 <input name="url" type="url" value="${escapeHtml(source.url ?? '')}" required></label>
     <button name="operation" value="endpoint">确认直连地址</button>
-  </form>` : source.url ? `<p>MCP 地址 <code>${escapeHtml(source.url)}</code></p>` : '';
-  const signIn = !source.cursorConnector ? '' : cursorLoginUrl ? `
+  </form>` : '';
+  const pending = cursorLoginUrl ? `
+    <p class="pending" role="status">等待 Cursor 账号确认。</p>
     <p><a href="${escapeHtml(cursorLoginUrl)}" target="_blank" rel="noreferrer">打开 Cursor 官方页面确认账号</a></p>
     <p>完成账号确认后，<a href="${action}">回到这里检查连接</a>。</p>
     <form method="post" action="${action}">
       <button name="operation" value="cursor-cancel">取消账号确认</button>
-    </form>` : `
-    <form method="post" action="${action}">
-      <button name="operation" value="cursor">${account ? '重新连接 Cursor 账号' : '连接 Cursor 账号'}</button>
-    </form>`;
-  const oauth = authorizationUrl ? `
-    <p role="status">等待服务方授权。请在服务方页面选择要连接的账号和工作区。</p>
+    </form>` : authorizationUrl ? `
+    <p class="pending" role="status">等待服务方授权。请在服务方页面选择要连接的账号和工作区。</p>
     <p><a rel="noreferrer" href="${escapeHtml(authorizationUrl)}">打开服务方授权页</a></p>
     <form method="post" action="${action}">
       <input type="hidden" name="operation" value="cancel-oauth">
       <button type="submit">取消授权</button>
-    </form>` : source.url ? `
+    </form>` : '';
+  const signIn = source.cursorConnector && !cursorLoginUrl ? `
+    <form method="post" action="${action}">
+      <button name="operation" value="cursor">${account ? '重新连接 Cursor 账号' : '连接 Cursor 账号'}</button>
+    </form>` : '';
+  const oauth = source.url && !authorizationUrl ? `
     <form method="post" action="${action}">
       <input type="hidden" name="operation" value="oauth">
-      ${credential ? '<p>可以在服务方页面选择账号和工作区。授权成功后，请重新确认工具权限。</p>' : ''}
+      ${credential ? '<p class="muted">可以在服务方页面选择账号和工作区。授权成功后，请重新确认工具权限。</p>' : ''}
       <button type="submit">${credential?.type === 'oauth' ? '重新进行 OAuth 授权' : '使用服务方 OAuth 授权'}</button>
     </form>` : '';
+  const readOnly = tools?.filter(tool => tool.annotations?.readOnlyHint === true);
   const readTools = permissionChoices(tools, canAllowRead, 'read', 'readable');
   const writeTools = permissionChoices(tools, canAllowWrite, 'write', 'writable');
   const permissions = readTools || writeTools ? `
-    <form method="post" action="${action}">
+    <form class="permissions" method="post" action="${action}">
       <input type="hidden" name="operation" value="permissions">
-      ${readTools ? `<fieldset><legend>允许工作台查询的未标注工具</legend>
-        <p>请仅勾选你已确认不会修改数据的工具。</p><ul>${readTools}</ul></fieldset>` : ''}
-      ${writeTools ? `<fieldset><legend>允许工作台使用的写入工具</legend><ul>${writeTools}</ul></fieldset>` : ''}
-      <button type="submit">保存权限</button>
-      ${permissionsSaved ? '<p role="status">已保存工具权限。</p>' : ''}
+      ${readTools ? `<fieldset><legend>允许查询</legend>
+        <p class="muted">以下工具未标明读写类型。请只勾选已确认不会修改数据的工具。</p>${readTools}</fieldset>` : ''}
+      ${writeTools ? `<fieldset><legend>允许写入</legend>
+        <p class="muted">只勾选工作台动作需要的工具。${readTools ? '同一工具只能选择一种权限。' : ''}</p>${writeTools}</fieldset>` : ''}
+      <button class="primary" type="submit">保存权限</button>
     </form>` : '';
-  return page(`连接 ${source.label}`, `
-    ${connector}${method}${identity}${endpoint}
-    ${status}${feedback}
-    ${signIn}
-    ${oauthNotice ? `<p role="status">${escapeHtml(oauthNotice)}</p>` : ''}
-    ${permissions}
+  const connections = `<div class="connection-options">
+    ${signIn}${endpoint}
     ${source.url ? `<form method="post" action="${action}">
-      <p><label>凭据类型 <select name="type"><option value="bearer">Bearer 令牌</option><option value="api-key">API Key</option></select></label></p>
-      <p><label>API Key 请求头 <input name="header" value="X-API-Key"></label></p>
-      <p><label>凭据 <input name="credential" type="password" autocomplete="off" required></label></p>
-      ${credential ? '<p>更换凭据后，请重新确认工具权限。</p>' : ''}
-      <button type="submit">${credential ? '验证并替换凭据' : '连接并发现工具'}</button>
+      <label>凭据类型 <select name="type"><option value="bearer">Bearer 令牌</option><option value="api-key">API Key</option></select></label>
+      <label>API Key 请求头 <input name="header" value="X-API-Key"></label>
+      <label>凭据 <input name="credential" type="password" autocomplete="off" required></label>
+      ${credential ? '<p class="muted">更换凭据后，请重新确认工具权限。</p>' : ''}
+      <button class="primary" type="submit">${credential ? '验证并替换凭据' : '连接并获取工具列表'}</button>
     </form>` : ''}
-    ${oauth}`, true);
+    ${oauth}</div>`;
+  return page(`连接 ${source.label}`, `
+    <dl class="source-info">${method}${identity}${connector}${address}</dl>
+    ${status}${feedback}
+    ${feedback && credential ? `<p><a href="${action}">重新检查连接和权限</a></p>` : ''}
+    ${oauthNotice ? `<p class="pending" role="status">${escapeHtml(oauthNotice)}</p>` : ''}
+    ${pending}
+    ${readOnly?.length ? `<details><summary>已允许的只读工具（${readOnly.length}）</summary>
+      <ul>${readOnly.map(tool => `<li>${escapeHtml(tool.name)}</li>`).join('')}</ul></details>` : ''}
+    ${permissions}
+    ${pending || (tools && !feedback && !oauthNotice)
+      ? `<details><summary>${pending ? '其他连接方式' : '更换连接方式或重新授权'}</summary>${connections}</details>`
+      : connections}`, true);
 }
 
 function permissionChoices(tools, canAllow, field, permission) {
   return tools?.filter(canAllow).map(tool => {
     const name = escapeHtml(tool.name);
-    return `<li><label><input type="checkbox" name="${field}" value="${name}"${tool[permission] ? ' checked' : ''}> ${name}</label></li>`;
+    const title = tool.title ?? tool.annotations?.title;
+    const label = title && title !== tool.name ? `${escapeHtml(title)} <span class="muted">${name}</span>` : name;
+    return `<label><input type="checkbox" name="${field}" value="${name}"${tool[permission] ? ' checked' : ''}> ${label}</label>`;
   }).join('');
 }
 
@@ -238,19 +262,67 @@ function cell(value, column) {
 }
 
 function page(title, body, showHome = false) {
+  const workbench = showHome === 'workbench';
+  const brand = `${brandMark}MCP2bench`;
   return `<!doctype html>
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${escapeHtml(title)}</title>
+<title>${escapeHtml(title)}${workbench ? '' : ' · MCP2bench'}</title>
 <style id="bench-style">${css}</style>
 <style>
-  :root { background: #f6f8f7; }
   main { width: min(76rem, calc(100% - 2rem)); margin: clamp(1rem, 4vw, 3rem) auto; }
-  nav a { font-size: .9rem; font-weight: 600; }
-  h1 { font-size: clamp(1.65rem, 4vw, 2.15rem); letter-spacing: -.025em; margin: 1rem 0 1.5rem; }
-  li { margin-block: 0.6rem; }
+  .brand-mark { width: 1em; height: 1em; color: var(--accent); flex: none; }
+  .brand-bar { padding: 1rem clamp(1rem, 3vw, 2.5rem); border-bottom: 1px solid var(--line); }
+  .brand-bar > * { display: flex; width: fit-content; align-items: center; gap: .3em; font: 600 1.375rem/1.15 var(--font-title); letter-spacing: -.05em; color: inherit; text-decoration: none; }
+  .brand-bar a:hover { color: var(--accent); }
+  .public-page { width: min(42rem, calc(100% - 2.5rem)); margin-block: clamp(2rem, 7vh, 5rem); overflow-wrap: anywhere; }
+  .public-page h1 { font: 600 1.75rem/1.35 var(--font-title); letter-spacing: -.025em; margin: 0 0 1.5rem; }
+  .workbench-list { padding: 0; list-style: none; border-top: 1px solid var(--line); }
+  .workbench-list a {
+    display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: 1rem .125rem;
+    border-bottom: 1px solid var(--line); color: inherit; font-weight: 500; text-decoration: none;
+  }
+  .workbench-list a::after {
+    content: ""; flex: none; width: .45rem; height: .45rem; margin-right: .375rem;
+    border: solid var(--muted); border-width: 1.5px 1.5px 0 0; transform: rotate(45deg);
+  }
+  .workbench-list a:hover { background: var(--subtle); color: var(--accent); }
+  .result[role=status] { font-size: inherit; color: var(--ink); }
+  .result p:first-child { font-weight: 600; }
+  .result a { display: block; width: fit-content; margin-top: 1rem; font-weight: 500; }
+  .result p + p { color: var(--muted); }
+  .back { border-top: 1px solid var(--line); margin-top: 1.5rem; padding-top: 1.5rem; }
+  .source-info { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--space) 1rem; }
+  .source-info dt { color: var(--muted); }
+  .source-info dd { margin: 0; font-weight: 500; }
+  .public-page [role=status] strong { color: var(--success); }
+  .public-page .pending { color: var(--warning); }
+  .public-page details { margin-top: 1.5rem; padding-top: 1rem; border-top: 1px solid var(--line); }
+  .public-page summary { color: var(--accent); font-weight: 500; cursor: pointer; }
+  .permissions { margin-top: 1.5rem; border-top: 1px solid var(--line); }
+  .permissions fieldset { margin: 1.5rem 0 1rem; padding: 0; min-width: 0; border: 0; }
+  .permissions legend { padding: 0; font-weight: 600; font-size: 1rem; }
+  .permissions p { margin: .25rem 0 var(--space); }
+  .permissions label {
+    display: flex; align-items: center; gap: .75rem; padding: .625rem .75rem; margin-inline: -.75rem;
+    font-weight: 500; border-radius: var(--radius); cursor: pointer;
+  }
+  .permissions label:hover, .permissions label:focus-within { background: var(--subtle); }
+  .permissions label .muted { margin-left: auto; font-weight: 400; }
+  .permissions input { flex: none; width: 1rem; height: 1rem; margin: 0; cursor: pointer; }
+  .permissions button { display: block; margin-left: auto; }
+  .connection-options form {
+    display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; margin-top: 1.5rem;
+    padding-top: 1.5rem; border-top: 1px solid var(--line);
+  }
+  details .connection-options form:first-child { border-top: 0; padding-top: 0; }
+  .connection-options label { display: grid; gap: var(--space); font-size: .875rem; font-weight: 500; }
+  .connection-options :is(input, select) { width: 100%; font-size: 1rem; font-weight: 400; }
+  .connection-options form:has(option[value=bearer]:checked) label:has([name=header]) { display: none; }
+  .connection-options p { margin: 0; }
+  .connection-options button { justify-self: start; }
   .filters { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; margin-bottom: 1rem; }
   .filters label { max-width: 100%; }
   .filters:not(:has(label)):has(#count:empty) { display: none; }
@@ -302,17 +374,23 @@ function page(title, body, showHome = false) {
     .ask-input { grid-template-columns: minmax(0, 1fr); }
   }
   #ask textarea { width: 100%; resize: vertical; field-sizing: content; max-height: 8rem; }
-  dialog { width: min(32rem, 80vw); border: 1px solid var(--line); border-radius: var(--radius); color: inherit; overflow-wrap: anywhere; }
-  dialog::backdrop { background: #132e2959; }
-  dialog dt { color: var(--muted); font-size: .875rem; }
-  dialog dd { margin: 0 0 var(--space); white-space: pre-wrap; }
-  dialog form { display: flex; justify-content: end; gap: var(--space); }
+  dialog {
+    box-sizing: border-box; width: min(32rem, calc(100% - 2rem)); padding: clamp(1rem, 4vw, 1.5rem);
+    border: 1px solid var(--line); border-radius: calc(var(--radius) + 6px); background: var(--surface);
+    color: inherit; overflow-wrap: anywhere; box-shadow: 0 10px 32px -6px #182d2924;
+  }
+  dialog::backdrop { background: #19302b59; }
+  dialog h2 { font: 600 1.375rem/1.35 var(--font-title); margin: 0; }
+  #review-source { margin: .375rem 0 1.25rem; }
+  dialog dt { color: var(--muted); font-size: .8125rem; }
+  dialog dd { margin: 0 0 .75rem; white-space: pre-wrap; }
+  dialog form { display: flex; flex-wrap: wrap; justify-content: end; gap: var(--space); border-top: 1px solid var(--line); padding-top: 1rem; }
 </style>
 </head>
 <body>
-<main>
-${showHome ? '<nav><a href="/">MCP2bench</a></nav>' : ''}
-<h1>${escapeHtml(title)}</h1>
+${workbench ? '' : `<header class="brand-bar">${showHome ? `<a href="/" aria-label="返回工作台首页">${brand}</a>` : `<span>${brand}</span>`}</header>`}
+<main class="${workbench ? 'workbench' : 'public-page'}">
+${workbench ? '' : `<h1>${escapeHtml(title)}</h1>`}
 ${body}
 </main>
 </body>

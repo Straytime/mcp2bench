@@ -55,7 +55,10 @@ test('an agent resumes the same draft after the user connects a protected source
   const connected = await submit(form, { type: 'bearer', credential: token });
   assert.equal(connected.status, 200);
   const confirmation = await connected.text();
-  assert.match(confirmation, /返回.*搭台/);
+  const { document } = new JSDOM(confirmation).window;
+  assert.match(document.querySelector('[role=status]')?.textContent ?? '', /已连接.*返回.*搭台/);
+  assert.match(document.body.textContent, /只读.*list_builds/s);
+  assert.equal(document.querySelector('[type=checkbox]'), null);
   assert.ok(!confirmation.includes(token));
   const listing = await call(client, 'list_source_tools');
   assert.ok(!JSON.stringify(listing).includes(token));
@@ -157,7 +160,7 @@ test('an API key survives restart and a saved action writes only after local per
 test('the connection page can grant read access to a verified tool without an annotation', async t => {
   const token = 'fixture-read-token';
   const sourceUrl = await startSource(t, mcp => {
-    mcp.registerTool('search_builds', {}, () => ({
+    mcp.registerTool('search_builds', { title: '查询构建' }, () => ({
       content: [{ type: 'text', text: '[{"id":42}]' }],
     }));
     mcp.registerTool('create_build', { annotations: { readOnlyHint: false } }, () => ({ content: [] }));
@@ -171,9 +174,22 @@ test('the connection page can grant read access to a verified tool without an an
   const page = await openPage(connectionUrl);
   const permissions = page.querySelector('form:has([name=read])');
   assert.deepEqual([...permissions.querySelectorAll('[name=read]')].map(input => input.value), ['search_builds']);
+  assert.match(permissions.querySelector('[name=read]').labels[0].textContent, /查询构建.*search_builds/);
+  assert.match(permissions.textContent, /同一工具只能选择一种权限/);
   assert.equal((await submit(permissions, { operation: 'permissions', read: 'create_build' })).status, 502);
-  assert.equal((await submit(permissions, { operation: 'permissions', read: 'search_builds', write: 'search_builds' })).status, 502);
-  assert.equal((await submit(permissions, { operation: 'permissions', read: 'search_builds' })).status, 200);
+  const conflict = await submit(permissions, { operation: 'permissions', read: 'search_builds', write: 'search_builds' });
+  assert.equal(conflict.status, 502);
+  const failure = new JSDOM(await conflict.text(), { url: connectionUrl }).window.document;
+  assert.match(failure.querySelector('[role=alert]').textContent, /同一工具只能选择一种权限/);
+  const retry = [...failure.links].find(link => link.href === connectionUrl);
+  assert.ok(retry, 'Users can return to their existing permissions without replacing credentials');
+  const recovered = await openPage(retry.href);
+  const saved = await submit(recovered.querySelector('form:has([name=read])'), { operation: 'permissions', read: 'search_builds' });
+  assert.equal(saved.status, 200);
+  const { document } = new JSDOM(await saved.text()).window;
+  assert.match(document.querySelector('[role=status]').textContent, /已保存工具权限/);
+  assert.equal(document.querySelector('[name=read]').checked, true);
+  assert.equal(document.querySelector('[name=write]:checked'), null);
   assert.deepEqual((await preview()).structuredContent.value, [{ id: 42 }]);
   const { tools } = (await call(client, 'request_source_connection', { source })).structuredContent;
   assert.deepEqual(tools.map(({ name, readable, writable }) => ({ name, readable, writable })), [

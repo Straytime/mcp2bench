@@ -188,8 +188,10 @@ async function openConsent(connectionUrl) {
   const startForm = connection.querySelector('form:has([name=operation][value=oauth])');
   assert.ok(startForm, 'The connection page offers official OAuth');
   const progress = await documentAt(await submit(startForm, { operation: 'oauth' }));
-  assert.match(progress.body.textContent, /等待.*授权/);
+  assert.match(progress.querySelector('[role=status]').textContent, /等待.*授权/);
   const link = progress.querySelector('a[rel=noreferrer]');
+  assert.equal(progress.querySelector('a[rel=noreferrer], input[type=password]'), link,
+    'Continue account authorization before offering another credential');
   return { progress, consent: await documentAt(await fetch(link.href)) };
 }
 
