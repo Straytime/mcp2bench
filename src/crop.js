@@ -49,28 +49,43 @@ export function mountCrop(content, hint, select, onChange) {
     const { x, y, width, height } = bounds(content, drag, event);
     if (width <= 0 || height <= 0) return stop();
 
+    // Rendering the preview can scroll the page. Measure everything at release.
+    const clip = { x: x + scrollX, y: y + scrollY, width, height };
+    const intersects = box => box.width && box.height &&
+      x < box.right && x + width > box.left && y < box.bottom && y + height > box.top;
     const custom = content.querySelector('#custom')?.getBoundingClientRect();
-    if (custom && x < custom.right && x + width > custom.left && y < custom.bottom && y + height > custom.top) {
+    if (custom && intersects(custom)) {
       announce(hint, '自定义视图无法截图，原稿已保留。请用「点选元素」标注整个视图。', 'alert');
       return stop();
     }
 
+    const layers = [];
+    for (const frame of content.querySelectorAll('[data-component=custom] iframe')) {
+      const box = frame.getBoundingClientRect();
+      if (intersects(box)) layers.push({ frame, left: Math.round(box.left - x), top: Math.round(box.top - y) });
+    }
     const current = drag;
     current.capturing = true;
     outline.hidden = true;
     announce(hint, '正在生成预览…');
     try {
       const capture = await snapdom(content, {
-        clip: { x: x + scrollX, y: y + scrollY, width, height },
+        clip,
         exclude: 'iframe', embedFonts: false, backgroundColor: '#f6f8f7', dpr: 1, outerShadows: false,
       });
       const canvas = await capture.toCanvas();
+      for (const { frame, left, top } of layers) {
+        const bitmap = await frame.inspect({ type: 'crop' });
+        if (!bitmap) throw new Error('组件截图失败');
+        canvas.getContext('2d').drawImage(bitmap, left, top);
+        bitmap.close();
+      }
       if (drag !== current) return;
       const png = canvas.toDataURL('image/png').split(',')[1];
       select({ png }, `框选区域 · ${width} × ${height}`);
       announce(hint, '拖动可重新框选，按 Esc 退出标注。');
     } catch {
-      if (drag === current) announce(hint, '无法生成预览，请重新框选。', 'alert');
+      if (drag === current) announce(hint, '无法生成预览，原稿已保留。请重新框选。', 'alert');
     } finally {
       if (drag === current) stop();
     }

@@ -17,15 +17,15 @@ export async function openWorkbenchPage(t, url) {
   });
   t.after(() => window.close());
   const { document } = window;
-  const frame = document.querySelector('iframe');
-  const custom = frame && loadCustomFrame(t, frame);
+  const customs = Array.from(document.querySelectorAll('iframe'), frame => loadCustomFrame(t, frame));
+  const [custom] = customs;
   async function confirmCall(id, inputs, options) {
     const receipt = custom.defaultView.bench.call(id, inputs, options);
     await t.waitFor(() => assert.ok(document.querySelector('dialog[open]')));
     document.querySelector('dialog [type=submit]').click();
     return receipt;
   }
-  return { document, custom, confirmCall };
+  return { document, custom, customs, confirmCall };
 }
 
 function loadCustomFrame(t, frame) {
@@ -37,6 +37,8 @@ function loadCustomFrame(t, frame) {
   child.MessageChannel = MessageChannel;
   child.postMessage = (data, origin, ports) => {
     for (const port of ports) t.after(() => port.close());
+    // Browser extensions can post messages before the parent transfers the channel.
+    child.dispatchEvent(new child.MessageEvent('message', { source: window, data: {} }));
     child.dispatchEvent(new child.MessageEvent('message', { source: window, data, ports }));
   };
   child.document.open();

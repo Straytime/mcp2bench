@@ -69,7 +69,7 @@ const page = {
   url: 'https://developers.openai.com/structured-outputs/', anchor: null,
 };
 
-async function docs(t) {
+async function docs(t, beforeSearch) {
   const fail = new Set();
   const error = { isError: true, content: [{ type: 'text', text: '暂不可用' }] };
   const requests = [];
@@ -77,8 +77,9 @@ async function docs(t) {
   const url = await startSource(t, mcp => {
     mcp.registerTool('search_openai_docs', {
       annotations, inputSchema: { query: z.string(), limit: z.number() },
-    }, args => {
+    }, async args => {
       requests.push(args);
+      await beforeSearch?.(args.query);
       if (fail.delete('search')) return error;
       const hits = args.query === 'MCP' ? [chapter, page] : args.query === 'empty' ? [] : [page];
       return { content: [{ type: 'text', text: JSON.stringify({ hits }) }] };
@@ -125,6 +126,33 @@ test('the Docs preset searches and loads the selected chapter in split and stack
   }
 });
 
+test('a newer search replaces a pending one', async t => {
+  const first = Promise.withResolvers();
+  const { client, requests, searchPreset } = await docs(t, query => query === 'MCP' && first.promise);
+  const find = await save(t, client, searchPreset);
+  try {
+    find('input').value = 'MCP';
+    find('button').click();
+    await t.waitFor(() => assert.equal(requests[0].query, 'MCP'));
+    find('input').value = 'structured';
+    find('button').click();
+    await t.waitFor(() => assert.ok(find('.bench-list button:only-child')));
+  } finally {
+    first.resolve();
+  }
+  find('.bench-list button').click();
+  await t.waitFor(() => assert.equal(find('.bench-text').textContent, '# Structured Outputs'));
+});
+
+test('an independent button can submit an empty search input', async t => {
+  const { client, requests, searchPreset } = await docs(t);
+  searchPreset.calls.push({ ...searchPreset.calls[0], id: 'all' });
+  searchPreset.preset.children.push({ type: 'button', label: '显示全部', call: 'all' });
+  const find = await save(t, client, searchPreset);
+  find('[data-component=button] button').click();
+  await t.waitFor(() => assert.deepEqual(requests, [{ query: '', limit: 5 }]));
+});
+
 async function searchDocs(t, client, searchPreset, first = '.bench-list button') {
   const find = await save(t, client, searchPreset);
   find('input').value = 'MCP';
@@ -132,6 +160,33 @@ async function searchDocs(t, client, searchPreset, first = '.bench-list button')
   await t.waitFor(() => assert.ok(find(first)));
   return find;
 }
+
+test('a custom summary follows preset inputs, submitted values, results and read errors', async t => {
+  const { client, requests, fail, searchPreset } = await docs(t);
+  searchPreset.preset.children.push({
+    type: 'custom', html: '<output></output>',
+    js: `bench.subscribe(({ inputs, results }) => {
+      const detail = results.detail;
+      document.querySelector('output').textContent = [
+        inputs.query, results.search?.inputs.query, results.search?.value?.hits.length,
+        detail?.error?.message ?? detail?.value,
+      ].join(' · ');
+    });`,
+  });
+  const find = await searchDocs(t, client, searchPreset);
+  const summary = () => find('iframe').contentDocument.querySelector('output').textContent;
+  const input = find('input');
+  input.value = 'HTTP';
+  input.dispatchEvent(new input.ownerDocument.defaultView.Event('input'));
+  await t.waitFor(() => assert.match(summary(), /HTTP · MCP · 2/));
+  assert.equal(requests.length, 1);
+  fail.add('detail');
+  const first = find('.bench-list button');
+  first.click();
+  await t.waitFor(() => assert.match(summary(), /暂不可用/));
+  first.click();
+  await t.waitFor(() => assert.match(summary(), /Use <HTTP> to connect/));
+});
 
 test('users can clear the selected chapter without repeating a search or losing results', async t => {
   const { client, requests, searchPreset } = await docs(t);
@@ -328,4 +383,67 @@ test('Docs excerpts and pointed text retain the submitted query after editing an
   assert.deepEqual((await read()).structuredContent, {
     workbench: searchPreset.id, type: 'quote', text: '<HTTP>', title: 'MCP', url: chapter.url, query: 'MCP',
   });
+});
+
+test('custom selection loads the same chapter and clears it when a filter hides the record', async t => {
+  const { client, searchPreset, requests } = await docs(t);
+  searchPreset.preset.children.push({
+    type: 'custom', html: '<button>第一章</button><button>第二章</button>',
+    js: `bench.subscribe(({ baseRows }) => {
+      if (!baseRows.length) return;
+      document.querySelector('button').onclick = () => bench.select(baseRows[0].key);
+      document.querySelector('button + button').onclick = () => bench.filter([baseRows[1].key]);
+    });`,
+  });
+  const find = await searchDocs(t, client, searchPreset);
+  const [first, second] = find('iframe').contentDocument.querySelectorAll('button');
+  first.click();
+  await t.waitFor(() => assert.equal(find('.bench-text').textContent, 'Use <HTTP> to connect.'));
+  assert.match(find('.bench-list [aria-pressed=true]').textContent, /Transport/);
+  second.click();
+  await t.waitFor(() => assert.equal(find('.bench-text').textContent, ''));
+  assert.match(find('.bench-list button:only-child').textContent, /Structured/);
+  assert.equal(requests.length, 2);
+});
+
+test('an undeclared call is reported next to the component that requested it', async t => {
+  const { client, requests } = await store(t);
+  const draft = structuredClone(lookup);
+  draft.preset.children.push({
+    type: 'custom', label: '快捷查询', html: '<button>查询</button>',
+    js: "document.querySelector('button').onclick = () => bench.call('stck')",
+  });
+  const find = await save(t, client, draft);
+  const frame = find('iframe').contentDocument;
+  await t.waitFor(() => assert.ok(frame.querySelector('button')));
+  frame.querySelector('button').click();
+  const alert = find('[data-component=custom] [role=alert]');
+  await t.waitFor(() => assert.equal(alert.hidden, false));
+  assert.match(alert.textContent, /快捷查询.*未声明.*stck/);
+  assert.deepEqual(requests, []);
+});
+
+test('a custom button updates text and typed options, then runs a declared call bound to those inputs', async t => {
+  const { client, requests } = await store(t);
+  const draft = structuredClone(lookup);
+  draft.preset.children[2] = {
+    type: 'custom', html: '<button>查二号仓</button><output></output>',
+    js: `document.querySelector('button').onclick = () => {
+      bench.setInput('item', '螺丝');
+      bench.setInput('location', 2);
+      bench.call('stock');
+    };
+    bench.subscribe(({ results }) => {
+      document.querySelector('output').textContent = results.stock?.inputs.item ?? '';
+    });`,
+  };
+  const find = await save(t, client, draft);
+  const frame = find('iframe').contentDocument;
+  await t.waitFor(() => assert.ok(frame.querySelector('button')));
+  frame.querySelector('button').click();
+  await t.waitFor(() => assert.equal(find('.bench-text').textContent, '23'));
+  assert.equal(find('input').value, '螺丝');
+  assert.equal(find('select').selectedIndex, 1);
+  assert.equal(frame.querySelector('output').textContent, '螺丝');
+  assert.deepEqual(requests, [{ item: '螺丝', location: 2 }]);
 });

@@ -1,8 +1,9 @@
 # MCP2bench
 
 For a simple table, try `columns`, `filters` and row actions first. Use
-`preset` to compose interactive views. Reserve `custom` for charts,
-calculations or behavior the components cannot express.
+`preset` to compose interactive views. For a chart or live preview, add
+a custom component inside the preset. Use top-level `custom` for a whole
+view or a companion to a table.
 
 Use `list_source_tools` to check permissions and `preview_source_tool` to
 inspect real read results before mapping fields. Request one complete
@@ -13,26 +14,35 @@ Omit `section` for all examples, this guide (`design`) and shared `css`.
 | --- | --- |
 | `searchPreset` | Search `openai-docs`, read a selected chapter and quote its text. |
 | `buildPreset` | Filter failed builds, review a run, create an Issue with its URL and read back the Issue. |
+| `trendPreset` | Add a clickable seven-day UTC chart to `buildPreset`. Counts cover only the filtered query sample. |
 | `issuePreset` | Preview a blank Issue form locally, create, optionally comment and read back. |
+| `markdownPreset` | Replace the body preview in `issuePreset` with local Markdown rendering. Submit the original text. |
 
 Copy the named object into `workbench`. Match every `source` to the listed
-reference. In both GitHub presets replace `YOUR-OWNER` and `YOUR-REPO`
+reference. In GitHub presets replace `YOUR-OWNER` and `YOUR-REPO`
 throughout, including `receipt.linkPrefix`. The build query reads a separate
 repository. It selects failures among the last 30 completed runs of
 `blocking-ci.yml` in `openai/codex`. An empty list is possible.
 
-Use `get_workbench({ id })` for edits. `preview_workbench_draft` and
-`save_workbench` validate declarations and run fixed queries. They skip
-scripts and on-demand calls. Save under the same ID to keep the address.
+For edits start with `get_workbench({ id })`. Each GitHub variant reuses its
+original ID. Copy only the change inside `preset` to keep the saved query,
+filters, row key, calls and receipt links. In `trendPreset` the first child
+of the stack is the chart. Place it above the saved layout. In
+`markdownPreset` replace just the text preview bound to `body`, keeping
+the input itself.
+
+`preview_workbench_draft` and `save_workbench` validate declarations and
+run fixed queries. They skip scripts and on-demand calls.
+Save under the same ID to keep the address.
 Check the saved page via `open_workbench`. Reopening resets inputs,
 selection and call results. It never replays writes.
 
 ## Compose a preset
 
 Supply `id`, `title`, one root `preset` component and a fixed query or
-`calls`, or both. Keep `columns`, `actions`, `reads` and `custom` out of this
-definition. Use lowercase IDs with digits and hyphens. Use JSON Pointers
-for paths, including `""` for the whole value.
+`calls`, or both. Omit top-level `columns`, `actions`, `reads` and `custom`.
+Use lowercase IDs with digits and hyphens. Use JSON Pointers for paths,
+including `""` for the whole value.
 
 - For initial records use `query` or `queries` with a stable `rowKey` unique
   across all rows. Each query names a `source` and `tool`, optional `args`
@@ -52,6 +62,7 @@ Each component has a `type` and optional `label`. Label all controls.
 | `row`, `stack`, `grid`, `form` | Nest components in `children`. Use a wrapping row, vertical stack, responsive grid or grouped form fields. Editing is local. |
 | `split` | Two `children`, stacked on narrow screens. To stack at all widths change only `type` to `stack`. |
 | `tabs` | `tabs: [{ label, content }]`, one component per panel. Switching tabs preserves state. |
+| `custom` | Embed a custom component with `html`, optional `css` and `js` in any layout. |
 | `list`, `table` | `fields: [{ label, path }]`. The first list field is the title. Optional `onSelect` names a read call. |
 | `detail` | Show `fields` from the selected record, or set `from` to a call ID. Table and detail fields can add `type: "link"` for HTTP(S) URLs. |
 | `text`, `status` | Choose one of a literal string `value`, a `bind` reference, or a `path` into the selection. With `path`, optional `from` reads a call result instead. |
@@ -66,9 +77,9 @@ Each entry in `calls` needs a unique `id`, `source`, `tool` and `access`
 (`"read"` or `"write"`). Each tool argument comes from either fixed `args`
 or a reference in `inputArgs`, for example `{ issue_number: { receipt: "create" } }`.
 Use the same references with `bind` for local previews. Each referenced
-call needs a `button`, `search` or `onSelect` trigger. An argument cannot
-reference its own call. Calls expose
-`structuredContent` when available, then parsed JSON or plain text, or
+call needs a `button`, `search`, `onSelect` or custom component trigger.
+An argument cannot reference its own call. Calls expose `structuredContent`
+when available, then parsed JSON or plain text, or
 `null` if the tool returns no text.
 
 | Reference | Value |
@@ -106,6 +117,46 @@ Users can select text within a component, point to a component or crop a
 region. They can add a note, then copy or send the selection. Read the
 temporary reference via `read_workbench_selection` within ten minutes.
 
+## Custom components inside a preset
+
+Give each component a short `label`. Its script runs once after the HTML
+loads in an isolated frame with the shared CSS. Use local DOM APIs and
+`textContent` for data. External scripts, network access and host credentials
+are unavailable. Use flexible widths and let content determine height.
+Script errors appear beside the component.
+
+`bench.subscribe(listener)` sends the initial state and each update. It
+returns an unsubscribe function. Render from these fields inside the listener.
+
+- `baseRows` holds `{ key, record }` pairs after the outer filters. `rows`
+  contains the visible subset after the shared `filterKeys` filter. Use
+  `baseRows` for a chart so other days stay clickable. Keys are strings.
+- `selectedKey` is the selected row key or `null`. `inputs[id]` is the
+  current value of a preset control. For a local CommonMark preview,
+  `bench.markdown(inputs.body)` returns HTML with literal HTML escaped.
+- `results[id]` appears when a call starts. Check `pending`, submitted
+  `inputs`, returned `value`, any `receipt` and `error` (message, code
+  and optional result).
+
+Run commands from user interactions. Calling them inside a subscription
+can repeat the action on each update.
+
+- `bench.filter(keys)` replaces the shared row key filter. Pass `[]` to
+  show none or `null` to clear. Changing outer filters or loading a new
+  collection clears it.
+- `bench.select(key)` picks a visible row and runs any list or table
+  `onSelect` read. Pass `null` to clear.
+- `bench.setInput(id, value)` sets editable text or search strings, or
+  an exact typed select option.
+- `bench.call(id)` triggers a declared preset call with its existing
+  bindings, permissions, confirmation and receipt rules. It takes only
+  the ID. Watch `results[id]` for updates.
+
+Give chart buttons an `aria-label` with the date and count. In pick mode,
+clicking a bar captures its label without filtering. Users can quote text
+inside a component or crop a PNG across it and neighboring components.
+Use the same `read_workbench_selection` flow for all three.
+
 ## Shared layout and style
 
 - The runner supplies the title, filters, navigation and a clear-selection
@@ -131,7 +182,7 @@ temporary reference via `read_workbench_selection` within ten minutes.
   `role="status"` for updates and `role="alert"` for errors. Pair color
   with text. Show a helpful message when no rows match.
 
-## Custom views
+## Top-level custom views
 
 Request `example` for a chart alongside a table, `actionExample` for a
 row action with text, `searchExample` for interactive reading or

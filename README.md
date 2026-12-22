@@ -2,7 +2,7 @@
 
 [Read in Simplified Chinese](README.zh-CN.md)
 
-MCP2bench turns MCP tools into local workbenches you can open and use in a browser. Describe a workflow to an agent, preview live data, and save a table, a layout of preset components or a custom view at a reusable address. Keep the runner online to read current data and run workbench actions. Workbenches that use a GitHub Copilot connection also need the original Copilot session online.
+MCP2bench turns MCP tools into local workbenches you can open and use in a browser. Describe a workflow to an agent, preview live data, and save a table, a mix of preset and custom components or a custom view at a reusable address. Keep the runner online to read current data and run workbench actions. Workbenches that use a GitHub Copilot connection also need the original Copilot session online.
 
 ## Start the runner
 
@@ -94,7 +94,7 @@ For a workbench that accepts new searches each time, use the same connection and
 
 > Build a reusable OpenAI Docs search workbench with MCP2bench. Let me type a query, open a result on the same page and quote a passage in a question. Use `searchPreset` from `get_workbench_design`. Preview it, save it and share its address.
 
-Search for `MCP Streamable HTTP`, open a chapter and select a passage. Click **摘录选中文字** (quote selected text). Review the excerpt, title, URL and submitted query, then add an optional question and send or copy. Try `Structured Outputs` next. Reopening the saved URL gives you an empty search box.
+Search for `MCP Streamable HTTP`, open a chapter and select a passage. Click **Quote selected text**. Review the excerpt, title, URL and submitted query, then add an optional question and send or copy. Try `Structured Outputs` next. Reopening the saved URL gives you an empty search box.
 
 ## Compose a workbench
 
@@ -104,15 +104,25 @@ For a simple table use `columns`, `filters` and row actions. For interactive vie
 | --- | --- | --- |
 | `searchPreset` | `openai-docs` | Search, read a chapter and share an excerpt. |
 | `buildPreset` | `github-builds` | [Select a failed build and file an issue](#build-a-github-release-triage-workbench). |
+| `trendPreset` | `github-builds` | Add a clickable seven-day UTC chart of failures in the current query sample. |
 | `issuePreset` | `github-issue-form` | [Preview an issue and optionally comment](#create-a-github-issue-and-add-a-comment). |
+| `markdownPreset` | `github-issue-form` | Preview Markdown locally and submit the original text. |
 
 In a `preset`, combine a list or table with detail, text and status components. Group controls in rows, stacks, grids, splits, tabs or forms. Use `query` or `queries` with a unique `rowKey` for initial records. Use `calls` for tools triggered by searches, selection and buttons. A form can start without records. Preview and save run only fixed queries.
 
 To change where results appear, get the saved definition with `get_workbench`. In `searchPreset` change `preset.children[1].type` from `split` to `stack`. Keep the children, calls and ID, then preview, save and use `open_workbench` to check the same address. Inputs, selections and results are local to the page.
 
+### Add a custom component to a saved layout
+
+Both GitHub variants reuse the original IDs. After saving the two base examples below, try this prompt in a local Cursor workspace.
+
+> Read `github-builds` and `github-issue-form` with `get_workbench`. Request `trendPreset` and `markdownPreset` separately from `get_workbench_design`. Add the chart above my build list and replace only the issue body preview. Keep my IDs, queries, filters, inputs, calls and receipt links. Preview each draft, save it and reopen the same URL. Leave all GitHub writes to me.
+
+In a `preset`, put a component with `type: "custom"`, `html`, `js` and optional `css` inside a split, grid, tab or other layout. Its isolated script shares the workbench styles and observes records, inputs and results with `bench.subscribe`. It can select rows, filter the list, edit inputs and trigger a declared call with `bench.call(id)`. Each write still needs confirmation. See the [component API](DESIGN.md#custom-components-inside-a-preset).
+
 ## Add a custom view
 
-Use `custom` for charts, calculations or interactions outside the preset components. It can stand alone or complement `columns`. A `preset` takes the place of both. Request section `design` for [DESIGN.md](DESIGN.md) or `css` for the styles already loaded in both views. Omit `section` for the full guide, including the chart `example`, interactive `searchExample`, row note `actionExample` and standalone `callExample`.
+Use top-level `custom` for a whole view or alongside `columns`. Omit `preset` in either case. Request section `design` for [DESIGN.md](DESIGN.md) or `css` for the styles already loaded in both views. Omit `section` for the full guide, including the chart `example`, interactive `searchExample`, row note `actionExample` and standalone `callExample`.
 
 For new custom scripts, use `calls` and `await bench.call(id, inputs)`. A standalone form needs only `id`, `title`, `custom` and `calls`. Give each call a unique `id`, a `source`, a `tool` and `access` of `"read"` or `"write"`. Put constants in `args` and list dynamic argument names in `inputArgs`. Pass an object with exactly those keys in `inputs`. Keep the JSON types of values from the draft, a selected record, a calculation or an earlier result. Preview and save validate the declarations without running the script.
 
@@ -145,7 +155,7 @@ Replace `YOUR-OWNER/YOUR-REPO` in this prompt with the test repository.
 
 > In MCP2bench, use `list_source_tools` to verify that `github` can write with `issue_write` and `add_issue_comment` and read with `issue_read`. Request section `issuePreset` from `get_workbench_design`. Set the destination to `YOUR-OWNER/YOUR-REPO` in every call and the receipt link. Preview and save the blank form and share its address. Leave submissions to me.
 
-Enter a title, body and optional comment. The draft preview updates locally. Click **核对并创建 Issue** (review and create) and check the destination and arguments. After confirmation the receipt links to the issue. To post the comment, click **核对并添加评论** (review and add comment) and confirm it separately. The form takes the issue number from the receipt or its URL. Click **读取 Issue 详情** (read issue details) to fetch the title, body, link and comment count from GitHub. Reopen the address for a blank draft.
+Enter a title, body and optional comment. The draft preview updates locally. Click **Review and create issue** and check the destination and arguments. After confirmation the receipt links to the issue. To post the comment, click **Review and add comment** and confirm it separately. The form takes the issue number from the receipt or its URL. Click **Read issue details** to fetch the title, body, link and comment count from GitHub. Reopen the address for a blank draft.
 
 Cancellation keeps the draft. If a comment is rejected, edit and retry just the comment. If the receipt or issue number is missing, check GitHub before trying again. See [Verification](#verification) for the source checks.
 
@@ -174,7 +184,7 @@ Use a repository you are authorized to write to in place of `YOUR-OWNER/YOUR-REP
 
 > Use `get_workbench_design` section `buildPreset` in MCP2bench. Keep the `openai/codex` workflow query. Set all issue calls and the receipt link to `YOUR-OWNER/YOUR-REPO`. Preview, save and share the address. Leave the write to me.
 
-Filter by branch or event, select a failed run and check the source link. Choose **核对并创建 Issue**. The title comes from `display_title` and the body contains the selected run’s `html_url`. Verify the destination and both fields before confirming. Follow the receipt link or click **读取 Issue 详情** to read back the issue.
+Filter by branch or event, select a failed run and check the source link. Choose **Review and create issue**. The title comes from `display_title` and the body contains the selected run’s `html_url`. Verify the destination and both fields before confirming. Follow the receipt link or click **Read issue details** to read back the issue.
 
 The preset requests the last 30 completed `blocking-ci.yml` runs and keeps failures. If there are none, choose a workflow with a recent failure and update `resource_id` in the query.
 
@@ -299,9 +309,9 @@ If the destination is missing or outdated, choose **Copy question** and paste th
 
 To share a selection with or without a note, use the controls next to the question field.
 
-- **摘录选中文字** (quote selected text) keeps the exact passage selected within one preset component and any configured source details.
-- **Pick element** highlights a preset component, cell, row, column heading, link, filter or entire custom view. To include a record from a custom view, select it before entering this mode. The selection keeps the record and filters from that moment.
-- **Crop area** previews only the pixels inside the rectangle. Use point selection for isolated custom views.
+- **Quote selected text** keeps the exact passage selected within one preset or custom component and any configured source details.
+- **Pick element** can capture a chart bar without activating its filter. It also supports preset components, table cells, rows, headings, links, filters and entire top-level custom views. To include a record from a custom view, select it before entering this mode. The selection keeps the record and filters from that moment.
+- **Crop area** previews a PNG of the rectangle, even across custom and preset components. Use **Pick element** for top-level custom views.
 
 Pick again to replace the selection, use **Clear selection** to remove it or press **Esc** to resume browsing with the draft intact. Review the preview before sending or copying. Both include a temporary reference. An agent connected to the same runner can use `read_workbench_selection` to retrieve the selected context or original PNG. References expire after ten minutes or on runner restart.
 
@@ -323,10 +333,12 @@ In a local Cursor workspace, ask the Agent to build a table, then add a custom v
 
 Run `node --test test/openai-docs.live.js` to check the fixed table, search preset and custom search against the public OpenAI Docs MCP with jsdom and a simulated clipboard.
 
-In a local Cursor workspace, ask the Agent to preview, save and reopen all three presets. Check each standalone page at wide and narrow widths. In `searchPreset` switch keywords, open a result and quote a passage. Copy the question into a chat connected to the same runner. Ask the Agent to read the reference with `read_workbench_selection` and compare the text, title, URL and submitted query. Also try pointing to a component, cropping a region and adding a note. Change only the layout, save and search again at the same address.
+In a local Cursor workspace, ask the Agent to preview, save and reopen `searchPreset`, `buildPreset` and `issuePreset`. Check each standalone page at wide and narrow widths. In `searchPreset` switch keywords, open a result and quote a passage. Copy the question into a chat connected to the same runner. Ask the Agent to read the reference with `read_workbench_selection` and compare the text, title, URL and submitted query. Also try pointing to a component, cropping a region and adding a note. Change only the layout, save and search again at the same address.
 
-Use an authorized private test repository for both GitHub presets. Limit the live check to two issues and one comment.
+For the [custom component check](#add-a-custom-component-to-a-saved-layout), use the Cursor prompt above. Compare the saved IDs, queries, filters, row keys and calls before and after. In Chrome, check both original URLs at wide and narrow widths. Pick a bar without changing the filter, quote preview text and crop across the chart and list. Copy the references and verify each with `read_workbench_selection`.
 
-1. In `buildPreset` select a failed build. Cancel the review and check that nothing was created. Confirm once after checking the destination, title and source URL. Read the issue back and compare those fields with GitHub.
-2. In `issuePreset` enter a unique title, body and comment. Cancel the first review. Verify the draft remains and GitHub has no matching issue. Confirm creation once. Review the comment separately, checking the repository and numeric `issue_number` against the new issue URL. Confirm the comment once.
-3. Read back the second issue. Verify both issues on GitHub and the exact comment on the second one. Use `issue_read` with `get` and `get_comments` for independent checks. Restart the runner and reopen the addresses. Verify counts are unchanged.
+Use an authorized private test repository. Limit this check to two issues and no comments.
+
+1. In `trendPreset` filter by branch and event. Switch days, clear the date and check that the list, selected bar and details agree. Select a failed run. Cancel the first review and verify no write. Check the destination, title and source URL before confirming once.
+2. In `markdownPreset` enter a unique title and multiline Markdown. Leave the comment empty. Cancel the first review and verify the draft remains and no issue was created. Check the original text before confirming once.
+3. Read back each issue and compare its number, title and body with GitHub. Verify the build URL and exact Markdown, including line breaks. Restart the runner, reopen both addresses and confirm the counts are unchanged.

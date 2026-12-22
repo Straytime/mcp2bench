@@ -55,6 +55,50 @@ async function save(client, preset) {
   return saved.structuredContent.url;
 }
 
+const output = { type: 'custom', label: '概览', html: '<output></output>', js: 'void 0' };
+
+test('multiple custom components in nested layouts survive preview, save and reopen without executing their scripts', async t => {
+  const { client } = await builds(t);
+  const preset = { type: 'tabs', tabs: [
+    { label: '图表', content: { type: 'split', children: [
+      output, { ...output, label: '日志', js: 'throw new Error("browser only")' },
+    ] } },
+  ] };
+  const preview = await call(client, 'preview_workbench_draft', { workbench: { ...workbench, preset } });
+  assert.equal(preview.isError, undefined, preview.content[0].text);
+  const url = await save(client, preset);
+  const { id } = workbench;
+  const reopened = await call(client, 'open_workbench', { id });
+  assert.equal(reopened.structuredContent.url, url);
+  const saved = await call(client, 'get_workbench', { id });
+  assert.deepEqual(saved.structuredContent.workbench.preset, preset);
+});
+
+test('a broken custom component leaves the list and a second component in sync across tabs', async t => {
+  const { client } = await builds(t);
+  const log = { ...output, html: '<output class="bench-row"></output>', js: `
+    bench.subscribe(({ rows, selectedKey }) => {
+      document.querySelector('output').textContent = rows.find(row => row.key === selectedKey)?.record.log ?? '未选择';
+    });` };
+  const preset = { type: 'split', children: [
+    workbench.preset,
+    { type: 'tabs', tabs: [
+      { label: '图表', content: { ...output, js: 'throw new Error("图表绘制失败")' } },
+      { label: '日志', content: log },
+    ] },
+  ] };
+  const { document, customs } = await openWorkbenchPage(t, await save(client, preset));
+  const [, preview] = customs;
+  assert.ok(preview);
+  await t.waitFor(() => assert.match(document.querySelector('[role=tabpanel] [role=alert]').textContent, /图表绘制失败/));
+  document.querySelectorAll('.bench-list button')[1].click();
+  document.querySelectorAll('[role=tab]')[1].click();
+  await t.waitFor(() => assert.equal(preview.querySelector('output').textContent, '找不到文件'));
+  assert.equal(preview.defaultView.getComputedStyle(preview.querySelector('output')).display, 'flex');
+  document.querySelector('#clear').click();
+  await t.waitFor(() => assert.equal(preview.querySelector('output').textContent, '未选择'));
+});
+
 test('selecting a build updates all its details, status and text, and keeps focus on the list', async t => {
   const { client } = await builds(t);
   const { document } = await openWorkbenchPage(t, await save(client, split));
@@ -156,6 +200,16 @@ test('preview and save locate invalid components and references without replacin
   assert.deepEqual(saved.structuredContent.workbench.preset, split);
 });
 
+test('preview and save report syntax errors in nested custom components', async t => {
+  const { client } = await builds(t);
+  for (const [field, code] of [['html', '<p></p>\n<button>'], ['css', 'p {}\na {'], ['js', 'void 0;\nlet = ;']]) {
+    const preset = { type: 'tabs', tabs: [
+      { label: '记录', content: workbench.preset }, { label: '备注', content: { ...output, [field]: code } },
+    ] };
+    await assertInvalidWorkbench(client, { ...workbench, preset }, new RegExp('custom\\.' + field + ':2'));
+  }
+});
+
 test('custom views can use the shared layout and detail styles advertised by the design guide', async t => {
   const { client } = await builds(t);
   const { css } = (await call(client, 'get_workbench_design', {})).structuredContent;
@@ -179,11 +233,24 @@ test('a host can discover the preset guide and request one ready-to-use definiti
   const { tools } = await client.listTools();
   const guide = tools.find(tool => tool.name === 'get_workbench_design');
   const { design } = (await call(client, guide.name, { section: 'design' })).structuredContent;
-  for (const section of ['searchPreset', 'buildPreset', 'issuePreset']) {
+  for (const section of ['searchPreset', 'buildPreset', 'trendPreset', 'issuePreset', 'markdownPreset']) {
     assert.ok(design.includes(section), 'The guide should explain ' + section);
     assert.ok(guide.description.includes(section));
     const result = await call(client, guide.name, { section });
     assert.deepEqual(Object.keys(result.structuredContent), [section]);
     assert.ok(result.structuredContent[section].preset);
   }
+});
+
+test('a custom picker can supply the current query record to a preset detail', async t => {
+  const { client } = await builds(t);
+  const picker = {
+    type: 'custom', html: '<button>发布分支</button>',
+    js: `document.querySelector('button').onclick = () => bench.select('43');`,
+  };
+  const preset = { type: 'row', children: [picker, { type: 'detail', fields }] };
+  const { document, custom } = await openWorkbenchPage(t, await save(client, preset));
+  await t.waitFor(() => assert.ok(custom.querySelector('button')));
+  custom.querySelector('button').click();
+  await t.waitFor(() => assert.match(document.querySelector('.bench-detail').textContent, /release.*失败/));
 });

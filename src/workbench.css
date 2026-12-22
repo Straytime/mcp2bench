@@ -38,6 +38,7 @@ button.primary:hover:enabled { filter: brightness(.9); }
 
 #preset { padding: clamp(.875rem, 2vw, 1.5rem); border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
 #preset [data-component] { min-width: 0; overflow-wrap: anywhere; }
+[data-component=custom] iframe { display: block; width: 100%; max-height: 65vh; border: 0; }
 .bench-stack, .bench-grid, .bench-split, .bench-form { display: grid; gap: calc(2 * var(--space)); grid-template-columns: minmax(0, 1fr); }
 .bench-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space); }
 .bench-grid { grid-template-columns: repeat(auto-fit, minmax(min(15rem, 100%), 1fr)); }

@@ -24,7 +24,7 @@ const readBack = [
   ] },
 ];
 
-export const issuePreset = {
+const issueForm = bodyPreview => ({
   id: 'github-issue-form', title: '新建 GitHub Issue',
   calls: [
     { ...create, inputArgs: { title: { input: 'title' }, body: { input: 'body' } } },
@@ -43,14 +43,35 @@ export const issuePreset = {
     ] },
     { type: 'stack', label: '草稿预览', children: [
       { type: 'text', label: '标题', bind: { input: 'title' } },
-      { type: 'text', label: '正文', bind: { input: 'body' } },
+      bodyPreview,
       { type: 'text', label: '评论草稿', bind: { input: 'comment' } },
       { type: 'button', label: '核对并创建 Issue', call: 'create' },
       { type: 'button', label: '核对并添加评论', variant: 'secondary', call: 'comment' },
       ...readBack,
     ] },
   ] },
-};
+});
+
+export const issuePreset = issueForm({ type: 'text', label: '正文', bind: { input: 'body' } });
+
+export const markdownPreset = issueForm({
+  type: 'custom', label: '正文 · Markdown', html: '<article></article>',
+  css: `article { border: 1px solid var(--line); border-radius: var(--radius); padding: 1rem; }
+article:empty::before { content: '输入正文后，这里会显示排版效果。'; color: var(--muted); font-size: .875rem; }
+article > :first-child { margin-top: 0; }
+article > :last-child { margin-bottom: 0; }
+h1, h2 { font-size: 1.25rem; padding-bottom: .35rem; border-bottom: 1px solid var(--line); }
+ul, ol { padding-left: 1.5rem; }
+blockquote { margin-inline: 0; border-left: 3px solid var(--accent); padding-left: .75rem; color: var(--muted); }
+pre, code { background: var(--subtle); border-radius: 4px; }
+code { padding: .1em .25em; }
+pre { padding: .75rem; white-space: pre-wrap; }`,
+  js: `const preview = document.querySelector('article');
+preview.onclick = event => event.preventDefault();
+bench.subscribe(({ inputs }) => {
+  preview.innerHTML = bench.markdown(inputs.body);
+});`,
+});
 
 export const buildPreset = {
   id: 'github-builds', title: 'GitHub 失败构建排查',

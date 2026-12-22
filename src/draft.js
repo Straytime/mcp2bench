@@ -69,6 +69,7 @@ export function mountDraft(data, onChange) {
   const image = document.querySelector('#crop-preview');
   const exit = document.querySelector('#cancel-annotation');
   const hint = document.querySelector('#annotation-hint');
+  const pointHint = '点击高亮元素可换选，按 Esc 退出标注。';
   const preview = document.querySelector('#selection');
   const clear = document.querySelector('#clear-selection');
   const target = elementTargets(data);
@@ -89,12 +90,11 @@ export function mountDraft(data, onChange) {
     content.dataset.annotationMode = mode;
     if (mode !== 'element') highlightedElement?.removeAttribute('data-annotation-selected');
     if (crop.active()) crop.stop();
-    const frame = content.querySelector('iframe');
-    if (frame) frame.inert = Boolean(mode);
+    for (const frame of content.querySelectorAll('iframe')) frame.inert = Boolean(mode);
     pick.setAttribute('aria-pressed', String(mode === 'element'));
     region.setAttribute('aria-pressed', String(mode === 'region'));
     exit.hidden = hint.hidden = !mode;
-    announce(hint, mode === 'element' ? '点击高亮元素可换选，按 Esc 退出标注。' : '拖动框选工作台，按 Esc 退出标注。');
+    announce(hint, mode === 'element' ? pointHint : '拖动框选工作台，按 Esc 退出标注。');
     for (const element of content.querySelectorAll('td[data-annotation-target]:not(:has(button, input)), th[data-annotation-target], #custom')) {
       if (mode === 'element') element.tabIndex = 0;
       else element.removeAttribute('tabindex');
@@ -116,9 +116,15 @@ export function mountDraft(data, onChange) {
     onChange();
   }
 
-  function choose({ context, section, highlight }) {
+  async function choose({ context, section, highlight }, event) {
     if (pick.disabled) return;
-    if (section) {
+    if (section?.dataset.component === 'custom') {
+      const frame = section.querySelector('iframe');
+      const box = frame.getBoundingClientRect();
+      const value = await frame.inspect({ type: 'point', x: event.clientX - box.left, y: event.clientY - box.top });
+      if (!value?.trim()) return announce(hint, '未读到元素内容，原稿已保留。请重新点选。', 'alert');
+      context = { type: 'component', component: 'custom', label: frame.title, value };
+    } else if (section) {
       const key = highlight.dataset.key;
       const row = key === undefined ? section.row : section.rows.find(row => row.key === key);
       const label = section.querySelector(':scope > h2')?.textContent;
@@ -129,6 +135,7 @@ export function mountDraft(data, onChange) {
         ...(row && { rowKey: row.key, source: row.source, record: row.record }),
       };
     }
+    announce(hint, pointHint);
     const params = new URLSearchParams(location.search);
     const filters = {};
     for (const { id } of data.filters) {
@@ -143,7 +150,8 @@ export function mountDraft(data, onChange) {
     const record = context.rowKey ? `记录 ${context.rowKey}` : context.rowPosition ? `原表第 ${context.rowPosition} 行` : '';
     const label = [context.label ?? labels[context.type], context.column?.label, context.filter?.label, value, record];
     if (context.type === 'custom') label.push(...Object.values(filters));
-    select({ workbench: data.id, filters, ...context, value }, label.filter(Boolean).join(' · '), highlight);
+    const filterKeys = data.filterKeys ?? undefined;
+    select({ workbench: data.id, filters, filterKeys, ...context, value }, label.filter(Boolean).join(' · '), highlight);
   }
 
   question.addEventListener('input', onChange);
@@ -199,7 +207,7 @@ export function mountDraft(data, onChange) {
     event.preventDefault();
     event.stopPropagation();
     const candidate = target(event.target);
-    if (mode === 'element' && candidate) choose(candidate);
+    if (mode === 'element' && candidate) choose(candidate, event);
   }, true);
 
   async function prepareMessage() {
