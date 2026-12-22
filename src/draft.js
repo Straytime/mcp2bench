@@ -13,6 +13,9 @@ function elementTargets({ rows, columns, filters, custom }) {
   document.querySelectorAll('.filters label').forEach((label, i) => {
     register(label, { type: 'filter', filter: filters[i] });
   });
+  for (const button of document.querySelectorAll('form.filters button, #clear')) {
+    register(button, { type: 'component', component: 'button', value: button.textContent });
+  }
   const offset = custom ? 1 : 0;
   if (custom) register(document.querySelector('#custom'), { type: 'custom' });
   const heading = document.querySelector('thead tr');
@@ -75,7 +78,7 @@ export function mountDraft(data, onChange) {
   const pointHint = '点击选取元素，拖动截取画面。按 Esc 退出标注。';
   const preview = document.querySelector('#selection');
   const clear = document.querySelector('#clear-selection');
-  const target = elementTargets(data);
+  let target = elementTargets(data);
   const crop = mountCrop(content, hint, point, select, onChange);
   let annotating = false;
   let hover;
@@ -240,6 +243,10 @@ export function mountDraft(data, onChange) {
 
   return {
     prepareMessage,
+    updateTable(next) {
+      data = next;
+      target = elementTargets(data);
+    },
     quote(text, context) {
       if (pick.disabled) return;
       if (typeof text !== 'string' || !text.trim()) {

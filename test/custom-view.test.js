@@ -149,6 +149,12 @@ async function openPage(t, client, workbench, search = '') {
   return openWorkbenchPage(t, url);
 }
 
+test('the build duration example suggests how to find records when a branch is empty', async t => {
+  const { client, example } = await builds(t);
+  const { custom } = await openPage(t, client, example, '?branch=archived');
+  await t.waitFor(() => assert.match(custom.querySelector('#chart').textContent, /暂无记录.*全部/));
+});
+
 test('a question can be copied verbatim from a table without a row key, a mixed view or a full custom view', async t => {
   const { client, example } = await builds(t);
   const { custom, rowKey, ...table } = example;

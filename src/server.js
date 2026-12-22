@@ -154,12 +154,6 @@ function runnerUrl(port) {
   return 'http://127.0.0.1' + (port === 80 ? '' : ':' + port);
 }
 
-const oauthNotices = Object.freeze({
-  cancelled: 'OAuth 授权已取消。可以重新授权，或返回原来的搭台对话。',
-  failed: 'OAuth 授权失败。请检查服务方的账号和授权范围，再试一次。',
-  invalid: '这次 OAuth 授权已失效。请使用当前授权链接，或重新授权。',
-});
-
 function redirectToConnection(response, source, result) {
   response.writeHead(303, {
     'cache-control': 'no-store',
@@ -176,9 +170,7 @@ async function handleSourceConnection(request, response, sources, reference, sea
   }
   if (request.method === 'GET') {
     const current = await sources.connectionPageState(source);
-    const outcome = searchParams.get('oauth');
-    const oauthNotice = Object.hasOwn(oauthNotices, outcome) ? oauthNotices[outcome] : undefined;
-    sendPage(response, 200, sourceConnectionPage(source, { ...current, oauthNotice }));
+    sendPage(response, 200, sourceConnectionPage(source, { ...current, oauthOutcome: searchParams.get('oauth') }));
     return;
   }
   if (request.method !== 'POST') {

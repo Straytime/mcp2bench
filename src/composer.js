@@ -58,7 +58,7 @@ export function mountComposer(data) {
   });
   copy?.addEventListener('click', () => deliver(false));
 
-  return { quote: draft.quote };
+  return { quote: draft.quote, updateTable: draft.updateTable };
 
   async function deliver(send) {
     setBusy(true);

@@ -7,7 +7,7 @@ export const searchExample = {
   custom: {
     html: `<h2 id="heading">搜索文档</h2>
 <div class="bench-row">
-  <input id="query" type="search" aria-label="搜索 OpenAI 文档" placeholder="输入关键词，例如 MCP Streamable HTTP">
+  <input id="query" type="search" aria-label="搜索 OpenAI 文档" placeholder="输入关键词，例如 MCP">
   <button class="primary" id="search">搜索</button>
 </div>
 <p id="status" role="status">搜索后点选一条结果，在这里阅读原文。</p>

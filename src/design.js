@@ -19,7 +19,7 @@ const example = {
     css: 'progress { width: 100%; }',
     js: `const chart = document.querySelector('#chart');
 bench.subscribe(({ rows, selectedKey }) => {
-  if (!rows.length || chart.childElementCount !== rows.length) chart.textContent = rows.length ? '' : '暂无记录';
+  if (!rows.length || chart.childElementCount !== rows.length) chart.textContent = rows.length ? '' : '暂无记录。请选择「全部」分支，或稍后刷新。';
   const max = Math.max(1, ...rows.map(row => row.record.seconds));
   for (const [index, { key, record }] of rows.entries()) {
     const item = chart.children[index] ?? chart.appendChild(document.createElement('button'));

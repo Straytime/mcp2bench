@@ -230,7 +230,7 @@ test('a saved workbench links to its manual connection when discovery or a call 
   let writes = 0;
   const sourceUrl = await startSource(t, (mcp, dropReply) => {
     mcp.registerTool('list_builds', { annotations: { readOnlyHint: true } }, () => ({
-      content: [{ type: 'text', text: '[{"id":42}]' }],
+      content: [{ type: 'text', text: '[{"id":42,"branch":"main"}]' }],
     }));
     mcp.registerTool('mark_reviewed', {}, () => {
       writes++;
@@ -253,12 +253,26 @@ test('a saved workbench links to its manual connection when discovery or a call 
   const saved = await call(client, 'save_workbench', { workbench: {
     id: 'reconnect-builds', title: 'Build review', query: { source, tool: 'list_builds' }, rowKey: '/id',
     columns: [{ label: 'Build', path: '/id' }],
+    filters: [{ id: 'branch', label: 'Branch', path: '/branch' }],
     actions: [{ id: 'review', label: 'Mark reviewed', source, tool: 'mark_reviewed', rowArgs: {}, resultUrlPath: '/url' }],
   } });
   assert.equal(saved.isError, undefined, saved.content[0].text);
   const { url } = saved.structuredContent;
-  const [action] = actionTargets(await (await fetch(url)).text(), url);
+  const { document } = await openWorkbenchPage(t, url);
+  document.querySelector('#ask-agent').click();
+  document.querySelector('#question').value = 'Which build?';
+  rejectedMethod = 'list_builds';
+  document.querySelector('select').value = 'main';
+  document.querySelector('.filters button').click();
+  await t.waitFor(() => assert.equal(document.querySelector('[role=alert] a')?.href, connectionUrl));
+  assert.equal(document.querySelector('#question').value, 'Which build?');
+  assert.equal(document.location.search, '');
+  assert.equal(document.querySelector('.filters button').disabled, false);
 
+  rejectedMethod = undefined;
+  document.querySelector('.filters button').click();
+  await t.waitFor(() => assert.equal(document.location.search, '?branch=main'));
+  const action = document.querySelector('tbody form').action;
   for (const method of ['tools/list', 'list_builds', 'mark_reviewed']) {
     rejectedMethod = method;
     const response = method === 'mark_reviewed' ? await postAction(action, url) : await fetch(url);

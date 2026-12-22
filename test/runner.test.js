@@ -124,6 +124,20 @@ test('MCP opens a live workbench at its saved web address without an embedded UI
   assert.match(await (await fetch(saved.url)).text(), /hotfix/);
 });
 
+test('home shows the workbench ID only for links that share a title', async t => {
+  const sourceUrl = await startSource(t, mcp => listBuilds(mcp, () => buildData('release')));
+  const { client, url } = await startRunner(t, { sources: { ci: { url: sourceUrl } } });
+  const titles = { builds: '构建', staging: '失败构建', release: '失败构建' };
+  for (const [id, title] of Object.entries(titles)) {
+    await call(client, 'save_workbench', { workbench: { ...buildWorkbench, id, title } });
+  }
+  const { document } = new JSDOM(await (await fetch(url)).text()).window;
+  const label = id => document.querySelector(`a[href="/workbenches/${id}"]`).textContent;
+  assert.equal(label('builds'), '构建');
+  assert.match(label('staging'), /失败构建.*staging/);
+  assert.match(label('release'), /失败构建.*release/);
+});
+
 test('a saved table opens directly in a browser and fetches current build data', async t => {
   let branch = 'release';
   const sourceUrl = await startSource(t, mcp => listBuilds(mcp, () => buildData(branch)));

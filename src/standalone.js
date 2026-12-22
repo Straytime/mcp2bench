@@ -3,9 +3,42 @@ import { mountCustomView } from './custom-view.js';
 import { mountPreset } from './preset.js';
 import { reviewAction, reviewCall, visibleRows } from './records.js';
 
-const data = JSON.parse(document.querySelector('#view-data').textContent);
+function viewData(page) {
+  return JSON.parse(page.querySelector('#view-data').textContent);
+}
+
+const data = viewData(document);
 const composer = mountComposer(data);
 if (data.custom || data.preset) mountViews(data, composer.quote);
+else if (data.filters.length) document.querySelector('#workbench-content').addEventListener('submit', filterTable);
+
+async function filterTable(event) {
+  const form = event.target;
+  if (!form.matches('.filters')) return;
+  event.preventDefault();
+  const url = new URL(location.href);
+  url.search = new URLSearchParams(new FormData(form));
+  const button = form.querySelector('button');
+  const error = document.querySelector('#action-error');
+  button.disabled = true;
+  error.hidden = true;
+  const html = await fetch(url).then(response => response.text()).catch(() => '');
+  const page = new DOMParser().parseFromString(html, 'text/html');
+  const next = page.querySelector('#workbench-content');
+  if (!next?.querySelector('form.filters')) {
+    error.textContent = '筛选失败，仍显示上次结果。请检查连接后重试。';
+    const reconnect = page.querySelector('main a[href$="/connect"]');
+    if (reconnect) error.append(' ', reconnect);
+    error.hidden = false;
+    button.disabled = false;
+    return;
+  }
+  const refocus = document.activeElement === document.body || form.contains(document.activeElement);
+  form.parentElement.replaceChildren(...next.children);
+  composer.updateTable(viewData(page));
+  history.replaceState(null, '', url);
+  if (refocus) document.querySelector('.filters button').focus();
+}
 
 function mountViews(data, onQuote) {
   const { id, custom, rows, actions } = data;

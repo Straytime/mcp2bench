@@ -11,7 +11,7 @@ export const searchPreset = {
     },
   ],
   preset: { type: 'stack', children: [
-    { type: 'search', id: 'query', label: '搜索', placeholder: '输入关键词，例如 MCP Streamable HTTP', call: 'search' },
+    { type: 'search', id: 'query', label: '搜索', placeholder: '输入关键词，例如 MCP', call: 'search' },
     { type: 'split', children: [
       { type: 'list', label: '搜索结果', from: 'search', path: '/hits', onSelect: 'detail', fields: [
         { label: '标题', path: '/hierarchy/lvl1' },

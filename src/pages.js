@@ -14,11 +14,14 @@ export function escapeHtml(value) {
 }
 
 export function homePage(workbenches) {
+  const byTitle = Map.groupBy(workbenches, workbench => workbench.title);
   const body = workbenches.length
-    ? `<ul class="workbench-list">${workbenches.map(({ id, title }) =>
-        `<li><a href="/workbenches/${escapeHtml(id)}">${escapeHtml(title)}</a></li>`).join('')}</ul>`
+    ? `<ul class="workbench-list">${workbenches.map(({ id, title }) => {
+        const detail = byTitle.get(title).length > 1 ? ` <small class="muted">${escapeHtml(id)}</small>` : '';
+        return `<li><a href="/workbenches/${escapeHtml(id)}"><span>${escapeHtml(title)}${detail}</span></a></li>`;
+      }).join('')}</ul>`
     : '<p>还没有工作台。告诉宿主 Agent 你想查看哪些数据、执行哪些操作，让它帮你搭建第一张工作台。</p>';
-  return page('我的工作台', body);
+  return page('我的工作台', body, 'home');
 }
 
 let standalone, componentScript;
@@ -46,7 +49,7 @@ export async function workbenchPage({ id, title, query, queries, rowKey, columns
       }).join('')
     : `<tr><td colspan="${columnCount}">暂无记录</td></tr>`;
   const form = controls.length || preset || (custom && (query || queries))
-    ? filterForm(controls, { custom, preset, handoff: codexTarget && searchParams.get('_codex') }) : '';
+    ? filterForm(controls, { custom, preset }) : '';
   const table = columns.length ? `<div class="table-scroll"><table><thead><tr>${selectionHeading}${headings}${actionHeading}</tr></thead><tbody>${body}</tbody></table></div>` : '';
   const data = {
     id, columns, filters, custom, preset, calls: preset ? calls : undefined, actions: custom ? allActions : undefined,
@@ -59,7 +62,6 @@ export async function workbenchPage({ id, title, query, queries, rowKey, columns
   if (preset && [...components(preset)].some(part => part.type === 'custom')) {
     data.componentScript = await (componentScript ??= browserScript('./component-frame.js'));
   }
-  const error = interactive ? '<p id="action-error" role="alert" hidden></p>' : '';
   const views = interactive ? `
     ${preset ? '<div id="preset"></div>' : `<div class="views">${table}<section id="custom"></section></div>`}
     <dialog aria-labelledby="review-title" aria-describedby="review-source">
@@ -85,7 +87,8 @@ export async function workbenchPage({ id, title, query, queries, rowKey, columns
         <button type="button" id="cancel-annotation" hidden>退出标注</button>
       </div>
     </div>
-    ${error}<div id="workbench-content">${form}${views}</div>
+    <p id="action-error" role="alert" hidden></p>
+    <div id="workbench-content">${form}${views}</div>
     <div id="drag-outline" hidden></div>
     <form id="ask" hidden>
       <div class="ask-heading">
@@ -111,7 +114,7 @@ export async function workbenchPage({ id, title, query, queries, rowKey, columns
     ${script}`, 'workbench');
 }
 
-function filterForm(controls, { custom, preset, handoff }) {
+function filterForm(controls, { custom, preset }) {
   const fields = controls.map(({ id, label, selected, options }) => {
     const values = options.map(value => {
       const escaped = escapeHtml(value);
@@ -123,8 +126,7 @@ function filterForm(controls, { custom, preset, handoff }) {
     ${fields}<output class="muted" id="count"></output><button id="clear" hidden>取消选择</button>
     ${preset ? '<button type="button" id="annotate-quote">摘录选中文字</button>' : ''}
   </div>`;
-  const hidden = handoff ? `<input type="hidden" name="_codex" value="${escapeHtml(handoff)}">` : '';
-  return `<form method="get" class="filters">${fields}${hidden}<button type="submit">筛选</button></form>`;
+  return `<form method="get" class="filters">${fields}<button type="submit">筛选</button></form>`;
 }
 
 function actionCell(workbenchId, key, actions, custom) {
@@ -168,7 +170,7 @@ export function actionPage(workbench, action, result) {
   return page(action.label, `
     <div class="result" role="${role}">${content}</div>
     ${reconnectLink(result.reconnectUrl)}
-    <p class="back"><a href="/workbenches/${workbench.id}">返回${escapeHtml(workbench.title)}</a></p>`, true);
+    <p class="back"><a href="/workbenches/${workbench.id}">返回${escapeHtml(workbench.title)}</a></p>`);
 }
 
 function reconnectLink(url) {
@@ -176,13 +178,19 @@ function reconnectLink(url) {
 }
 
 export function messagePage(title, message, reconnectUrl) {
-  return page(title, `<p role="alert">${escapeHtml(message)}</p>${reconnectLink(reconnectUrl)}`, true);
+  return page(title, `<p role="alert">${escapeHtml(message)}</p>${reconnectLink(reconnectUrl)}`);
 }
 
 const connectionMethods = { cursor: 'Cursor 账号', oauth: 'OAuth', bearer: 'Bearer 令牌', 'api-key': 'API Key' };
+const oauthNotices = new Map([
+  ['cancelled', 'OAuth 授权已取消。可以重新授权，或返回原来的搭台对话。'],
+  ['failed', 'OAuth 授权失败。请检查服务方的账号和授权范围，再试一次。'],
+  ['invalid', '这次 OAuth 授权已失效。请使用当前授权链接，或重新授权。'],
+]);
 
-export function sourceConnectionPage(source, { tools, error, permissionsSaved, authorizationUrl, oauthNotice, cursorLoginUrl, cursorLoginError } = {}) {
-  const status = tools ? `<p role="status"><strong>已连接。${permissionsSaved ? '已保存工具权限。' : ''}</strong>返回原来的搭台对话，告诉 Agent 已完成连接。</p>` : '';
+export function sourceConnectionPage(source, { tools, error, permissionsSaved, authorizationUrl, oauthOutcome, cursorLoginUrl, cursorLoginError } = {}) {
+  const oauthNotice = oauthNotices.get(oauthOutcome);
+  const status = tools && !oauthNotice ? `<p role="status"><strong>已连接。${permissionsSaved ? '已保存工具权限。' : ''}</strong>返回原来的搭台对话，告诉 Agent 已完成连接。</p>` : '';
   const feedback = error || cursorLoginError ? `<p role="alert">${escapeHtml(cursorLoginError ?? error)}</p>` : '';
   const action = escapeHtml(sourceConnectionPath(source.source));
   const connector = source.cursorConnector ? `<dt>Cursor 连接器</dt><dd>${escapeHtml(source.cursorConnector)}</dd>` : '';
@@ -244,14 +252,14 @@ export function sourceConnectionPage(source, { tools, error, permissionsSaved, a
     <dl class="source-info">${method}${identity}${connector}${address}</dl>
     ${status}${feedback}
     ${feedback && credential ? `<p><a href="${action}">重新检查连接和权限</a></p>` : ''}
-    ${oauthNotice ? `<p class="pending" role="status">${escapeHtml(oauthNotice)}</p>` : ''}
+    ${oauthNotice ? `<p role="${oauthOutcome === 'cancelled' ? 'status' : 'alert'}">${oauthNotice}${tools ? '原连接仍可用。' : ''}</p>` : ''}
     ${pending}
     ${readOnly?.length ? `<details><summary>已允许的只读工具（${readOnly.length}）</summary>
       <ul>${readOnly.map(tool => `<li>${escapeHtml(tool.name)}</li>`).join('')}</ul></details>` : ''}
     ${permissions}
     ${pending || (tools && !feedback && !oauthNotice)
       ? `<details><summary>${pending ? '其他连接方式' : '更换连接方式或重新授权'}</summary>${connections}</details>`
-      : connections}`, true);
+      : connections}`);
 }
 
 function permissionChoices(tools, canAllow, field, permission) {
@@ -270,8 +278,8 @@ function cell(value, column) {
   return url ? `<a href="${escapeHtml(url)}" target="_blank" rel="noreferrer">${text}</a>` : text;
 }
 
-function page(title, body, showHome = false) {
-  const workbench = showHome === 'workbench';
+function page(title, body, kind = 'public') {
+  const workbench = kind === 'workbench';
   const brand = `${brandMark}MCP2bench`;
   return `<!doctype html>
 <html lang="zh-CN">
@@ -371,7 +379,7 @@ function page(title, body, showHome = false) {
   .workbench-title h1 {
     margin: 0 auto 0 .5rem; padding-left: 1rem; border-left: 1px solid var(--line);
     font: 600 clamp(1.2rem, 2.5vw, 1.65rem)/1.3 var(--font-title);
-    overflow-wrap: anywhere; max-height: 3lh; overflow: auto;
+    overflow-wrap: anywhere; text-wrap: balance; max-height: 3lh; overflow: auto;
   }
   .workbench-title button svg { width: 1.125rem; height: 1.125rem; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linejoin: round; stroke-linecap: round; }
   #ask-agent[aria-expanded=true] { background: var(--selected); border-color: var(--accent); }
@@ -432,7 +440,7 @@ function page(title, body, showHome = false) {
 </style>
 </head>
 <body>
-${workbench ? '' : `<header class="brand-bar">${showHome ? `<a href="/" aria-label="返回工作台首页">${brand}</a>` : `<span>${brand}</span>`}</header>`}
+${workbench ? '' : `<header class="brand-bar">${kind === 'home' ? `<span>${brand}</span>` : `<a href="/" aria-label="返回工作台首页">${brand}</a>`}</header>`}
 <main class="${workbench ? 'workbench' : 'public-page'}">
 ${workbench ? '' : `<h1>${escapeHtml(title)}</h1>`}
 ${body}

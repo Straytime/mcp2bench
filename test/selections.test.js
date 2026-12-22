@@ -97,6 +97,46 @@ test('an unsubmitted filter changes the visible control but not the filters appl
   assert.deepEqual(control.structuredContent.filters, { branch: 'main' });
 });
 
+test('submitting a table filter fetches current records and lets users annotate the new results', async t => {
+  const { document, find, records, copySelection } = await openBuilds(t);
+  records[1] = { id: 44, branch: 'release', seconds: 73 };
+  find('select').value = 'release';
+  find('.filters button').click();
+  await t.waitFor(() => assert.equal(find('tbody td:nth-child(2)').textContent, '73'));
+  assert.equal(find('#ask').hidden, true);
+  find('#annotate').click();
+  find('tbody td:nth-child(2)').click();
+  assert.match(find('#selection').value, /用时.*73.*44/);
+  const { structuredContent } = await (await copySelection()).read();
+  assert.equal(structuredContent.rowKey, '44');
+  assert.deepEqual(structuredContent.filters, { branch: 'release' });
+  assert.equal(document.location.search, '?branch=release');
+});
+
+test('click and Enter annotate the filter and clear buttons without applying them', async t => {
+  for (const label of ['筛选', '取消选择']) {
+    const custom = label === '取消选择' ? { html: '<p>图表</p>', js: 'void 0' } : undefined;
+    const { document, find, copySelection } = await openBuilds(t, { custom });
+    if (custom) find('tbody input').click();
+    else find('select').value = 'release';
+    const button = find('.filters button');
+    find('#annotate').click();
+    for (const key of [false, true]) {
+      find('tbody td:nth-child(2)').click();
+      if (key) {
+        button.focus();
+        button.dispatchEvent(new document.defaultView.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+      } else button.click();
+      assert.ok(find('#selection').value.includes(label), find('#selection').value);
+    }
+    const { structuredContent } = await (await copySelection()).read();
+    assert.equal(structuredContent.component, 'button');
+    assert.equal(structuredContent.value, label);
+    if (custom) assert.ok(find('tbody input').checked);
+    assert.equal(document.location.search, '');
+  }
+});
+
 test('arrow keys annotate other rows in a mixed table without changing its selected record', async t => {
   const custom = { html: '<p>图表</p>', js: 'void 0' };
   const { document, find, copySelection } = await openBuilds(t, { custom });

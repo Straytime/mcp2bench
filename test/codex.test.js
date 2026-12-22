@@ -156,19 +156,32 @@ test('Codex and fallback copy receive the same reviewed excerpt when sending fai
   }
 });
 
-test('GET filtering keeps this page connected while the filtered bookmark stays unbound', async t => {
-  const { codex } = await setup(t);
+test('GET filtering keeps the collapsed draft and conversation while the filtered bookmark stays unbound', async t => {
+  const { codex, commands } = await setup(t);
   const saved = await codex.callTool({ name: 'save_workbench', arguments: { workbench }, _meta: { threadId: first } });
   const { document } = await openWorkbenchPage(t, saved.structuredContent.collaborationUrl);
+  compose(document, '和发布分支有什么区别？');
+  document.querySelector('#annotate').click();
+  document.querySelector('tbody td').click();
+  document.querySelector('#ask-agent').click();
   const filter = document.querySelector('select');
   filter.value = 'release';
-  const filtered = new URL(filter.form.action);
-  filtered.search = new URLSearchParams(new document.defaultView.FormData(filter.form));
-  const page = await openWorkbenchPage(t, filtered.href);
-  assert.equal(page.document.location.search, '?branch=release');
-  assert.equal(page.document.querySelector('tbody td').textContent.trim(), 'release');
-  assert.ok(page.document.querySelector('#ask').textContent.includes(first.slice(-6)));
-  const bookmark = await openWorkbenchPage(t, page.document.location.href);
+  filter.form.querySelector('button').click();
+  await t.waitFor(() => assert.equal(document.location.search, '?branch=release'));
+  assert.equal(document.querySelector('tbody td').textContent, 'release');
+  assert.equal(document.querySelector('#ask').hidden, true);
+  document.querySelector('#ask-agent').click();
+  assert.ok(document.querySelector('#ask').textContent.includes(first.slice(-6)));
+  assert.equal(document.querySelector('#question').value, '和发布分支有什么区别？');
+  assert.match(document.querySelector('#selection').value, /main/);
+  document.querySelector('#ask [type=submit]').click();
+  await t.waitFor(() => assert.match(document.querySelector('#ask-status').textContent, /Codex 已受理/), { timeout: 5000 });
+  const [command] = await commands();
+  assert.equal(command[2], first);
+  const { structuredContent } = await readSelection(codex, command[4]);
+  assert.equal(structuredContent.value, 'main');
+  assert.deepEqual(structuredContent.filters, {});
+  const bookmark = await openWorkbenchPage(t, document.location.href);
   assert.match(compose(bookmark.document, '仅发布分支').submit.textContent, /复制问题/);
 });
 
